@@ -2,6 +2,10 @@
 // tiendas y el dueño ve todo). Cada módulo abre una o varias pantallas del menú.
 
 export const MODULOS = [
+  // Tableros por rol: quien tenga uno entra directo a él al abrir el panel (ver tableroInicio).
+  { id: "tablero_logistica", nombre: "Tablero de logística", detalle: "Al entrar: guías por estado, rezagadas, sin movimiento, posibles duplicados y remisiones sin guía", rutas: ["/tablero/logistica"] },
+  { id: "tablero_comercial", nombre: "Tablero comercial", detalle: "Al entrar: ventas, remisiones, productos y dropshippers que más venden (solo consulta)", rutas: ["/tablero/comercial"] },
+  { id: "tablero_gerencia", nombre: "Tablero de gerencia", detalle: "Al entrar: estado general con semáforo (pendientes, guías, ventas, cartera, bancos y nómina)", rutas: ["/tablero/gerencia"] },
   { id: "resumen", nombre: "Datos", detalle: "Ventas, despachos, PyG, utilidad y panel de operación", rutas: ["/", "/operacion"] },
   { id: "global", nombre: "Global", detalle: "Todos los países juntos", rutas: ["/global"] },
   { id: "oficina", nombre: "Disponible en oficina", detalle: "CRM para llamar a los clientes", rutas: ["/oficina"] },
@@ -31,8 +35,18 @@ export const tieneModulo = (u: Acceso, m: ModuloId) =>
 // Dueño y socios: pantallas que no se le dan a empleados ni proveedores (p. ej. 📢 Publicidad).
 export const esSocio = (u: Acceso) => u.activo && u.fide !== "solo" && (u.rol === "owner" || u.rol === "socio");
 
+// Tablero que se le asignó al usuario (gerencia gana si tiene varios). Solo cuenta si se marcó a mano en sus módulos:
+// el dueño y los socios siguen entrando a Datos aunque puedan abrir los tres tableros.
+const TABLEROS = ["tablero_gerencia", "tablero_logistica", "tablero_comercial"] as const;
+export function tableroInicio(u: Acceso) {
+  const t = TABLEROS.find((x) => u.modulos.includes(x) && tieneModulo(u, x));
+  return t ? MODULOS.find((m) => m.id === t)!.rutas[0] : null;
+}
+
 // Primera pantalla a la que el usuario sí puede entrar (para mandarlo ahí si abre una que no tiene).
 export function primeraRuta(u: Acceso) {
-  const m = MODULOS.find((x) => tieneModulo(u, x.id));
+  const t = tableroInicio(u);
+  if (t) return t;
+  const m = MODULOS.find((x) => !x.id.startsWith("tablero_") && tieneModulo(u, x.id)) ?? MODULOS.find((x) => tieneModulo(u, x.id));
   return m ? m.rutas[0] : u.fide === "solo" ? "/fidelizacion" : "/glosario";
 }

@@ -916,4 +916,67 @@ describe('migraciones de Supabase', () => {
     expect((await como(otro, ver)).rows).toHaveLength(0);
     await expect(como(dueno, () => db.query(`select public.ped_registrar($1, null, 'remision', 1, 1, null, true, null, null)`, [cuenta]))).rejects.toThrow(/permission denied/);
   });
+  describe('tableros por rol', () => {
+    const logi = '00000000-0000-0000-0000-000000000031';
+    const geren = '00000000-0000-0000-0000-000000000032';
+    const nov = '00000000-0000-0000-0000-000000000033';
+    beforeAll(async () => {
+      await db.query("insert into auth.users (id, email) values ($1, 'logi@example.com'), ($2, 'ger@example.com'), ($3, 'nov2@example.com')", [logi, geren, nov]);
+      await db.exec(`
+        insert into public.effi_accounts (slug, nombre, tipo, pais, divisa, empresa_id) values ('T_TAB_CO', 'Tableros', 'tienda', 'CO', 'COP', 31);
+        update public.app_usuarios set rol = 'empleado', activo = true where user_id in ('${logi}', '${geren}', '${nov}');
+        insert into public.app_permisos (user_id, cuenta, modulos) values
+          ('${logi}', 'T_TAB_CO', array['tablero_logistica']),
+          ('${geren}', 'T_TAB_CO', array['tablero_gerencia', 'resumen']),
+          ('${nov}', 'T_TAB_CO', array['novedades']);
+        insert into public.effi_guias (cuenta, empresa, sucursal, id, guia, fecha_trans, est_guia_efficommerce, id_destinatario, contenido,
+            nombre_empresa_distribuidor, t_trans_ref, sucursal_ref, id_ref, ultimo_cambio_estado) values
+          ('T_TAB_CO', 31, 1, 1, 'R1', now() - interval '3 days', 1, '111', '1 * Crema A.', 'Drop Uno', 4, 1, 500, null),
+          ('T_TAB_CO', 31, 1, 2, 'Q1', now() - interval '12 days', 2, '222', '1 * Gel B.', 'Drop Uno', null, null, null, now() - interval '10 days'),
+          ('T_TAB_CO', 31, 1, 3, 'D1', now() - interval '2 hours', 2, '333', '2 * Crema A.', 'Drop Dos', null, null, null, now()),
+          ('T_TAB_CO', 31, 1, 4, 'D2', now() - interval '1 hour', 2, '333', '2 *  Crema A.', 'Drop Dos', null, null, null, now()),
+          ('T_TAB_CO', 31, 1, 5, 'E1', now() - interval '1 hour', 4, '444', '1 * Gel B.', 'Drop Dos', null, null, null, now());
+        insert into public.prov_remisiones (cuenta, sucursal, id, fecha_trans, total, distribuidor, vigente) values
+          ('T_TAB_CO', 1, 500, now() - interval '3 days', 1000, 'Drop Uno', true),
+          ('T_TAB_CO', 1, 501, now() - interval '3 days', 2000, 'Drop Dos', true),
+          ('T_TAB_CO', 1, 502, now() - interval '3 days', 3000, null, false);
+        insert into public.prov_indicadores (cuenta, periodo, bloque, desde, hasta, datos) values
+          ('T_TAB_CO', 'mes', 'nomina', current_date, current_date, '{"kpis": {"nominas": 1}}'),
+          ('T_TAB_CO', 'mes', 'ventas', current_date, current_date, '{"kpis": {"ventas": 9}}');
+      `);
+    });
+    const logistica = (u: string) =>
+      como(u, async () => (await db.query<{ t: Record<string, unknown> | null }>(`select public.tablero_logistica('T_TAB_CO') as t`)).rows[0]!.t);
+
+    it('logística: rezagadas, sin movimiento, duplicados y remisiones sin guía', async () => {
+      const t = (await logistica(logi))!;
+      expect([t.n_rezagadas, t.n_quietas, t.n_duplicados, t.n_sueltas].map(Number)).toEqual([1, 1, 1, 1]);
+      expect((t.sueltas as { id: number }[])[0]!.id).toBe(501);
+      expect((t.duplicados as { guia: string }[]).map((d) => d.guia).sort()).toEqual(['D1', 'D2']);
+      expect((t.estados_hoy as Record<string, number>).ENTREGADO).toBe(1);
+    });
+
+    it('gerencia también ve logística; quien no tiene tablero no ve nada', async () => {
+      expect(Number((await logistica(geren))!.n_rezagadas)).toBe(1);
+      expect(await logistica(nov)).toBeNull();
+    });
+
+    it('dar el tablero de gerencia prende los indicadores de la cuenta y su carga de remisiones', async () => {
+      const r = await db.query<{ ind: boolean; sync: number }>(
+        "select indicadores_erp as ind, (select count(*) from public.prov_sync where cuenta = 'T_TAB_CO')::int as sync from public.effi_accounts where slug = 'T_TAB_CO'");
+      expect(r.rows[0]).toEqual({ ind: true, sync: 1 });
+    });
+
+    it('tablero_indicadores y tablero_comercial: solo con el módulo del tablero', async () => {
+      const ind = (u: string) => como(u, async () => (await db.query<{ t: Record<string, unknown> }>(`select public.tablero_indicadores('T_TAB_CO', 'hoy') as t`)).rows[0]!.t);
+      expect(Object.keys(await ind(geren)).sort()).toEqual(['nomina']);
+      expect(await ind(logi)).toEqual({});
+      const hoy = new Date(Date.now() - 300 * 60_000).toISOString().slice(0, 10);
+      const desde = new Date(Date.now() - 10 * 86_400_000).toISOString().slice(0, 10);
+      const com = (u: string) => como(u, async () => (await db.query<{ t: Record<string, unknown> | null }>(`select public.tablero_comercial('T_TAB_CO', '${desde}', '${hoy}') as t`)).rows[0]!.t);
+      const c = (await com(geren))!;
+      expect([Number(c.n), Number(c.total)]).toEqual([2, 3000]);
+      expect(await com(logi)).toBeNull();
+    });
+  });
 });

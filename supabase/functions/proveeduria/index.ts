@@ -1,9 +1,9 @@
-// proveeduria: trae de Effi los indicadores ya calculados de cada proveeduría y los guarda en
-// prov_indicadores para el tablero. Usa el MCP de Effi (herramienta "indicadores") con la API key de cada empresa.
+// proveeduria: trae de Effi los indicadores ya calculados de cada proveeduría (y de las tiendas con indicadores_erp,
+// que se prenden al dar el tablero comercial o de gerencia) y los guarda en prov_indicadores para los tableros. Usa el MCP de Effi (herramienta "indicadores") con la API key de cada empresa.
 //
 // POST /functions/v1/proveeduria   (cabecera x-sync-token)   ← cron cada 30 min (prov_refrescar)
 //   Periodos (día local de cada empresa): hoy, ayer, últimos 7 días, este mes y mes anterior.
-//   Ventas, compras, wallet y clientes van por periodo; inventario, cartera, tesorería y alertas son una foto de hoy
+//   Ventas, compras, wallet y clientes van por periodo; inventario, cartera, tesorería, alertas y nómina son una foto de hoy
 //   (se guardan solo con el periodo "mes").
 // Las empresas van en paralelo y dentro de cada una las consultas una tras otra (Effi limita las peticiones por llave).
 // Además trae sus remisiones de venta (prov_remisiones) por la API, para "Datos" de la proveeduría: las de los últimos
@@ -15,7 +15,7 @@ const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const MCP = 'https://effi.com.co/mcp';
 const DAY_MS = 86_400_000;
 const POR_PERIODO = ['ventas', 'compras', 'wallets', 'clientes'];
-const FOTO = ['inventario', 'cartera', 'tesoreria', 'alertas'];
+const FOTO = ['inventario', 'cartera', 'tesoreria', 'alertas', 'nomina'];
 
 async function rpc(fn: string, body: unknown) {
   const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, {
@@ -154,7 +154,7 @@ Deno.serve(async (req) => {
   if (!token || !(await rpc('effi_check_sync_token', { p_token: token }))) return json(401, { ok: false, mensaje: 'Token inválido' });
   try {
     const keys: { slug: string; api_key: string }[] = await rpc('effi_get_api_keys', {});
-    const cuentas: { slug: string; tz_offset_min: number }[] = await sb('effi_accounts?select=slug,tz_offset_min&tipo=eq.proveeduria&activa=eq.true');
+    const cuentas: { slug: string; tz_offset_min: number }[] = await sb('effi_accounts?select=slug,tz_offset_min&or=(tipo.eq.proveeduria,indicadores_erp.eq.true)&activa=eq.true');
     const soloVentas = new URL(req.url).searchParams.get('solo') === 'ventas';
     const resumen: Record<string, unknown> = {};
     await Promise.all(cuentas.map(async (c) => {

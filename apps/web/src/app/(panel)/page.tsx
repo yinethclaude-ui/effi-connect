@@ -1,4 +1,6 @@
-import { createClient, exigirModulo } from "@/lib/supabase/server";
+import { redirect } from "next/navigation";
+import { createClient, exigirModulo, getUsuario } from "@/lib/supabase/server";
+import { tableroInicio } from "@/lib/modulos";
 import { hoyBogota, leerFiltros } from "@/lib/filtros";
 import { infoCuenta } from "@/lib/paises";
 import { Encabezado } from "@/components/encabezado";
@@ -12,8 +14,14 @@ import { DatosProveeduria } from "@/components/datos-proveeduria";
 
 // 🛒 Datos: un país a la vez (nunca se suman países).
 export default async function DatosPage({ searchParams }: PageProps<"/">) {
-  await exigirModulo("resumen");
   const sp = await searchParams;
+  // Al abrir el panel ("/" sin nada más), quien tiene un tablero asignado entra a él; el menú abre Datos con ?datos=1.
+  if (!Object.keys(sp).length) {
+    const u = await getUsuario();
+    const tablero = u ? tableroInicio(u) : null;
+    if (tablero) redirect(tablero);
+  }
+  await exigirModulo("resumen");
   const f = leerFiltros(sp);
   const cuenta = f.cuentas?.[0] ?? "";
   const pais = infoCuenta(cuenta);

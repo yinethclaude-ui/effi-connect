@@ -52,7 +52,8 @@ export function Sidebar({ acceso, email, ultimoSync, sociedad, sociedades, vista
     return (
       <Link
         key={it.href}
-        href={`${it.href}${qs}`}
+        // "/" sin filtros lleva a su tablero a quien tenga uno: el enlace a Datos lleva una marca para abrir Datos.
+        href={`${it.href}${qs || (it.href === "/" ? "?datos=1" : "")}`}
         aria-current={activo ? "page" : undefined}
         className={`group flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm transition-colors ${
           activo ? "bg-blue text-white font-medium shadow-sm" : "text-muted hover:text-text hover:bg-tint/[0.08]"
