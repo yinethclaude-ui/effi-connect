@@ -21,10 +21,39 @@ export async function createClient() {
   });
 }
 
-export type Usuario = Acceso & { id: string; email: string; nombre: string | null; cuentas: string[] };
+// verComo: el dueño está mirando el panel como otra persona (cookie "ver_como", ver usuarios/acciones.ts).
+export type Usuario = Acceso & { id: string; email: string; nombre: string | null; cuentas: string[]; verComo?: { id: string; nombre: string | null; email: string } };
+export const COOKIE_VER_COMO = "ver_como";
 
 // Quién es el usuario, su rol, si está activo y la unión de los módulos que tiene en sus cuentas.
+// Si es el dueño y eligió "Ver como" a alguien, devuelve el acceso de esa persona (menú, pantallas y pantalla de inicio
+// iguales a los suyos). Solo quita permisos: la cookie no sirve para nada a quien no es el dueño.
 export const getUsuario = cache(async (): Promise<Usuario | null> => {
+  const real = await getUsuarioReal();
+  if (real?.rol !== "owner") return real;
+  const id = (await cookies()).get(COOKIE_VER_COMO)?.value;
+  if (!id || id === real.id) return real;
+  const otro = await accesoDe(id);
+  return otro ? { ...otro, id: real.id, fide: real.fide, verComo: { id, nombre: otro.nombre, email: otro.email } } : real;
+});
+
+// Acceso de otra persona, para "Ver como" (el dueño lee app_usuarios y app_permisos de todos por RLS).
+// Solo personas activas con acceso aprobado; si no, null y el dueño sigue con su propia vista.
+export async function accesoDe(id: string) {
+  const supabase = await createClient();
+  const [{ data: u }, { data: permisos }] = await Promise.all([
+    supabase.from("app_usuarios").select("rol,email,nombre,activo").eq("user_id", id).maybeSingle(),
+    supabase.from("app_permisos").select("cuenta,modulos").eq("user_id", id),
+  ]);
+  if (!u?.activo || !["socio", "empleado", "proveedor"].includes(u.rol as string)) return null;
+  return {
+    email: (u.email as string) ?? "", nombre: (u.nombre as string | null) ?? null, rol: u.rol as Rol, activo: true,
+    modulos: [...new Set((permisos ?? []).flatMap((p) => p.modulos as string[]))],
+    cuentas: (permisos ?? []).map((p) => p.cuenta as string),
+  };
+}
+
+export const getUsuarioReal = cache(async (): Promise<Usuario | null> => {
   const supabase = await createClient();
   const { data } = await supabase.auth.getClaims();
   const sub = data?.claims?.sub;

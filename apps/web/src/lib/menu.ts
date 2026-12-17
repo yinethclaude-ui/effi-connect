@@ -20,6 +20,9 @@ export type ItemMenu = {
 // Orden del menú: lo del día a día arriba (Datos, Disp. en Oficina, Novedades, Agente), luego lo en vivo y al final lo
 // que todavía no está ("pronto"). Las de solo dueño van en "Solo para ti".
 export const MENU_PRINCIPAL: ItemMenu[] = [
+  { href: "/tablero/gerencia", label: "Tablero de gerencia", emoji: "🧑‍💼", estado: "vivo", modulo: "tablero_gerencia" },
+  { href: "/tablero/logistica", label: "Tablero de logística", emoji: "🚦", estado: "vivo", modulo: "tablero_logistica" },
+  { href: "/tablero/comercial", label: "Tablero comercial", emoji: "📊", estado: "vivo", modulo: "tablero_comercial" },
   { href: "/", label: "Datos", emoji: "🛒", estado: "vivo", modulo: "resumen" },
   { href: "/operacion", label: "Panel de operación", emoji: "🧭", estado: "vivo", modulo: "resumen", noProveeduria: true },
   { href: "/oficina", label: "Disp. en Oficina", emoji: "🏤", estado: "vivo", modulo: "oficina", noProveeduria: true },

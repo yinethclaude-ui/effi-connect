@@ -7,6 +7,7 @@ import { createClient } from "@/lib/supabase/client";
 import { haceCuanto } from "@/lib/formato";
 import { infoCuenta } from "@/lib/paises";
 import { MODULOS, ROLES, type Rol } from "@/lib/modulos";
+import { verComo } from "@/app/(panel)/usuarios/acciones";
 
 // Administración de usuarios (solo el dueño). Flujo:
 // 1. La persona abre el link /registro y deja nombre, cédula, correo y clave → queda "pendiente" sin ver nada.
@@ -114,6 +115,10 @@ export function AdminUsuarios({ datos, yo }: { datos: DatosAdmin; yo: string }) 
                         {editando === u.user_id ? "Cerrar" : u.rol === "rechazado" ? "Aprobar" : "Editar acceso"}
                       </button>
                       {u.rol !== "rechazado" && <BotonActivo u={u} onListo={() => router.refresh()} />}
+                      {u.activo && (u.rol === "socio" || u.rol === "empleado" || u.rol === "proveedor") && (
+                        <button onClick={() => verComo(u.user_id)} title="Mira el panel con su menú y su pantalla de inicio, sin entrar con su clave"
+                          className="rounded-full border border-blue/40 px-3 py-1 text-xs font-semibold text-blue-2 hover:bg-blue/10">👁️ Ver como</button>
+                      )}
                     </>
                   )}
                 </div>
