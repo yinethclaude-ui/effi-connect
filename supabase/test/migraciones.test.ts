@@ -991,6 +991,9 @@ describe('migraciones de Supabase', () => {
       const def = (await db.query<{ d: string }>("select pg_get_functiondef('public.tablero_logistica(text, integer, integer)'::regprocedure) as d")).rows[0]!.d;
       expect(def).toContain('limit 1000)');
       expect(def).not.toContain('limit 100)');
+      await db.exec(`update public.prov_remisiones set guia = 'G-501' where cuenta = 'T_TAB_CO' and id = 501`);
+      expect(Number((await logistica(com2))!.n_sueltas)).toBe(0);
+      await db.exec(`update public.prov_remisiones set guia = null where cuenta = 'T_TAB_CO' and id = 501`);
     });
   });
 });

@@ -3,6 +3,10 @@
 --     rezagadas y las remisiones sin guía: tablero_logistica acepta el módulo tablero_comercial.
 --   · Logística descarga esas listas en Excel: tablero_logistica devuelve hasta 1000 filas por lista (la pantalla
 --     sigue mostrando las primeras 100).
+--   · Remisiones sin guía: Effi dice en la propia remisión si tiene guía (id_guia_transporte, guia); se guarda y se usa
+--     junto con el cruce contra las guías cargadas, para que la lista coincida con el ERP.
+alter table public.prov_remisiones add column if not exists id_guia_transporte bigint, add column if not exists guia text;
+
 do $$
 declare
   def text;
@@ -11,7 +15,12 @@ begin
   def := pg_get_functiondef('public.tablero_logistica(text, integer, integer)'::regprocedure);
   nuevo := replace(def, $a$array['tablero_logistica', 'tablero_gerencia']::text[]$a$, $a$array['tablero_logistica', 'tablero_gerencia', 'tablero_comercial']::text[]$a$);
   nuevo := replace(nuevo, 'limit 100)', 'limit 1000)');
-  if nuevo = def or position('tablero_comercial' in nuevo) = 0 or position('limit 1000)' in nuevo) = 0 then
+  nuevo := replace(nuevo, 'r.cuenta = p_cuenta and (select ok from permitido) and r.vigente
+      and r.fecha_trans >= now() - interval ''30 days''', 'r.cuenta = p_cuenta and (select ok from permitido) and r.vigente
+      and r.id_guia_transporte is null and coalesce(r.guia, '''') = ''''
+      and r.fecha_trans >= now() - interval ''30 days''');
+  if nuevo = def or position('tablero_comercial' in nuevo) = 0 or position('limit 1000)' in nuevo) = 0
+     or position('r.id_guia_transporte is null' in nuevo) = 0 then
     raise exception 'tablero_logistica cambió: revisar esta migración';
   end if;
   execute nuevo;
