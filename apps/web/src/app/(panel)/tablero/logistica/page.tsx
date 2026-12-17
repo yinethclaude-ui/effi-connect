@@ -1,26 +1,13 @@
 import { exigirModulo } from "@/lib/supabase/server";
 import { cuentasTablero } from "@/lib/tableros";
-import { dinero, entero, fechaHora, pct } from "@/lib/formato";
+import { entero, pct } from "@/lib/formato";
 import { semaforoEfectividad } from "@/lib/paises";
 import { CabeceraTablero, SinCuenta, Tarjeta, type Luz } from "@/components/tableros";
 import { Chip, Panel, TablaScroll, Vacio } from "@/components/ui";
+import { Duplicados, ESTADOS, ListaGuias, Sueltas, type DatosLogistica as Datos } from "@/components/listas-logistica";
 
 // 🚦 Tablero de logística: lo que la persona de despachos tiene que revisar cada día. Las acciones (descargar guías,
 // relaciones de despacho, anular remisiones) se siguen haciendo en Effi; aquí se ve qué toca hacer.
-type Guia = { sucursal: number; id: number; guia: string | null; fecha_trans: string; nombre_destinatario?: string; destinatario?: string; ciudad?: string; transportadora?: string; dropshipper?: string | null; contenido?: string; dias?: number; est?: string; estado?: string; ultimo_cambio?: string; telefono?: string; direccion?: string; grupo?: number };
-type Remision = { sucursal: number; id: number; fecha_trans: string; total: number; cliente: string | null; dropshipper: string | null; ciudad: string | null; estado: string | null };
-type Transp = { transportadora: string; guias: number; entregadas: number; devoluciones: number; abiertas: number; efectividad: number | null };
-type Datos = {
-  hoy: string; estados_hoy: Record<string, number>; estados_30d: Record<string, number>;
-  n_rezagadas: number; rezagadas: Guia[]; n_quietas: number; quietas: Guia[];
-  n_duplicados: number; duplicados: Guia[]; remisiones_cargadas: boolean; n_sueltas: number; sueltas: Remision[]; transportadoras: Transp[];
-};
-
-const ESTADOS = [
-  { id: "PENDIENTE", label: "Generadas sin salir" }, { id: "EN_TRANSITO", label: "En tránsito" }, { id: "NOVEDAD", label: "Con novedad" },
-  { id: "EN_OFICINA", label: "En oficina" }, { id: "ENTREGADO", label: "Entregadas" }, { id: "DEVOLUCION", label: "Devueltas" },
-];
-const NOMBRE_ESTADO: Record<string, string> = Object.fromEntries(ESTADOS.map((e) => [e.id, e.label]));
 const luz = (n: number, naranja = 1, rojo = 10): Luz => (n >= rojo ? "rojo" : n >= naranja ? "naranja" : "verde");
 const VISTAS = [
   { id: "rezagadas", label: "Rezagadas" }, { id: "quietas", label: "Sin movimiento" },
@@ -72,10 +59,10 @@ export default async function TableroLogisticaPage({ searchParams }: PageProps<"
                   className={`whitespace-nowrap rounded-full border px-3.5 py-1.5 text-sm ${v.id === vista ? "border-blue bg-blue/15 text-text font-medium" : "border-tint/10 text-muted hover:text-text"}`}>{v.label}</a>
               ))}
             </nav>
-            {vista === "rezagadas" && <ListaGuias filas={d.rezagadas} total={d.n_rezagadas} vacio="No hay guías rezagadas. 🎉" cols="rezagada" />}
-            {vista === "quietas" && <ListaGuias filas={d.quietas} total={d.n_quietas} vacio="Todas las guías en camino se han movido." cols="quieta" />}
-            {vista === "duplicados" && <Duplicados filas={d.duplicados} />}
-            {vista === "sueltas" && (d.remisiones_cargadas ? <Sueltas filas={d.sueltas} total={d.n_sueltas} cuenta={cuenta} /> :
+            {vista === "rezagadas" && <ListaGuias filas={d.rezagadas} total={d.n_rezagadas} vacio="No hay guías rezagadas. 🎉" cols="rezagada" excel={`guias-rezagadas-${cuenta}-${d.hoy}`} />}
+            {vista === "quietas" && <ListaGuias filas={d.quietas} total={d.n_quietas} vacio="Todas las guías en camino se han movido." cols="quieta" excel={`guias-sin-movimiento-${cuenta}-${d.hoy}`} />}
+            {vista === "duplicados" && <Duplicados filas={d.duplicados} excel={`posibles-duplicados-${cuenta}-${d.hoy}`} />}
+            {vista === "sueltas" && (d.remisiones_cargadas ? <Sueltas filas={d.sueltas} total={d.n_sueltas} cuenta={cuenta} excel={`remisiones-sin-guia-${cuenta}-${d.hoy}`} /> :
               <Vacio>Las remisiones de venta de esta cuenta se empiezan a traer de Effi en la próxima actualización (cada 10 minutos).</Vacio>)}
           </section>
 
@@ -101,73 +88,3 @@ export default async function TableroLogisticaPage({ searchParams }: PageProps<"
   );
 }
 
-function ListaGuias({ filas, total, vacio, cols }: { filas: Guia[]; total: number; vacio: string; cols: "rezagada" | "quieta" }) {
-  if (!filas.length) return <Vacio>{vacio}</Vacio>;
-  return (
-    <>
-      {total > filas.length && <p className="text-xs text-muted mb-2">Se muestran las {filas.length} más antiguas de {entero(total)}.</p>}
-      <TablaScroll>
-        <thead><tr>
-          <th className="text-left">Guía</th><th className="text-left">Creada</th>
-          {cols === "quieta" && <th className="text-left">Estado</th>}
-          <th className="text-right">{cols === "quieta" ? "Días quieta" : "Días"}</th>
-          <th className="text-left">Destinatario</th><th className="text-left">Ciudad</th><th className="text-left">Transportadora</th>
-          {cols === "rezagada" && <th className="text-left">Dropshipper</th>}
-        </tr></thead>
-        <tbody>
-          {filas.map((g) => (
-            <tr key={`${g.sucursal}-${g.id}`}>
-              <td className="num">{g.guia || `#${g.id}`}</td><td>{fechaHora(g.fecha_trans)}</td>
-              {cols === "quieta" && <td>{NOMBRE_ESTADO[g.est ?? ""] ?? g.est}</td>}
-              <td className="text-right num">{g.dias ?? "—"}</td>
-              <td className="max-w-56 truncate" title={g.nombre_destinatario}>{g.nombre_destinatario}</td><td>{g.ciudad}</td><td>{g.transportadora}</td>
-              {cols === "rezagada" && <td>{g.dropshipper ?? "—"}</td>}
-            </tr>
-          ))}
-        </tbody>
-      </TablaScroll>
-    </>
-  );
-}
-
-function Duplicados({ filas }: { filas: Guia[] }) {
-  if (!filas.length) return <Vacio>No se encontraron guías repetidas en los últimos 15 días.</Vacio>;
-  const grupos = [...new Set(filas.map((f) => f.grupo))];
-  return (
-    <div className="space-y-3">
-      <p className="text-xs text-muted">Guías del mismo dropshipper para el mismo cliente (documento, teléfono o dirección) con los mismos productos, creadas el mismo día o en días seguidos. Revísalas antes de despachar: puede ser una venta creada dos veces.</p>
-      {grupos.map((gr) => {
-        const gs = filas.filter((f) => f.grupo === gr);
-        return (
-          <div key={gr} className="rounded-xl border border-amber/40 p-3">
-            <div className="text-sm font-semibold">{gs[0].destinatario} · {gs[0].ciudad}{gs[0].dropshipper ? ` · ${gs[0].dropshipper}` : ""}</div>
-            <div className="text-xs text-muted mt-0.5">{gs[0].contenido}</div>
-            <ul className="mt-2 space-y-1 text-xs">
-              {gs.map((g) => <li key={`${g.sucursal}-${g.id}`} className="num">{g.guia || `#${g.id}`} · {fechaHora(g.fecha_trans)} · {NOMBRE_ESTADO[g.estado ?? ""] ?? g.estado}</li>)}
-            </ul>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-function Sueltas({ filas, total, cuenta }: { filas: Remision[]; total: number; cuenta: string }) {
-  if (!filas.length) return <Vacio>Todas las remisiones de los últimos 30 días tienen guía.</Vacio>;
-  return (
-    <>
-      <p className="text-xs text-muted mb-2">Remisiones de venta vigentes, de más de un día, sin ninguna guía de transporte. Anúlalas en Effi si la venta no va, o genérales la guía.{total > filas.length ? ` Se muestran ${filas.length} de ${entero(total)}.` : ""}</p>
-      <TablaScroll>
-        <thead><tr><th className="text-left">Remisión</th><th className="text-left">Fecha</th><th className="text-left">Cliente</th><th className="text-left">Dropshipper</th><th className="text-left">Ciudad</th><th className="text-right">Total</th></tr></thead>
-        <tbody>
-          {filas.map((r) => (
-            <tr key={`${r.sucursal}-${r.id}`}>
-              <td className="num">{r.sucursal}-{r.id}</td><td>{fechaHora(r.fecha_trans)}</td><td>{r.cliente ?? "—"}</td>
-              <td>{r.dropshipper ?? "Venta directa"}</td><td>{r.ciudad ?? "—"}</td><td className="text-right num">{dinero(r.total, cuenta)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </TablaScroll>
-    </>
-  );
-}

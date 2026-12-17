@@ -977,6 +977,20 @@ describe('migraciones de Supabase', () => {
       const c = (await com(geren))!;
       expect([Number(c.n), Number(c.total)]).toEqual([2, 3000]);
       expect(await com(logi)).toBeNull();
+      const g = c.guias as { total: number; estados: Record<string, number> };
+      expect([Number(g.total), g.estados.ENTREGADO]).toEqual([4, 1]);
+    });
+
+    it('comercial consulta rezagadas y remisiones sin guía; logística recibe hasta 1000 filas para el Excel', async () => {
+      const com2 = '00000000-0000-0000-0000-000000000034';
+      await db.query("insert into auth.users (id, email) values ($1, 'com@example.com')", [com2]);
+      await db.exec(`update public.app_usuarios set rol = 'proveedor', activo = true where user_id = '${com2}';
+        insert into public.app_permisos (user_id, cuenta, modulos) values ('${com2}', 'T_TAB_CO', array['tablero_comercial']);`);
+      const t = (await logistica(com2))!;
+      expect([t.n_rezagadas, t.n_sueltas].map(Number)).toEqual([1, 1]);
+      const def = (await db.query<{ d: string }>("select pg_get_functiondef('public.tablero_logistica(text, integer, integer)'::regprocedure) as d")).rows[0]!.d;
+      expect(def).toContain('limit 1000)');
+      expect(def).not.toContain('limit 100)');
     });
   });
 });
