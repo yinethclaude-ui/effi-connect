@@ -108,7 +108,7 @@ async function ventas(cuenta: { slug: string; tz_offset_min: number }, key: stri
       transaccion_dropshipping: x.transaccion_dropshipping ? Number(x.transaccion_dropshipping) : null,
       empresa_distribuidor: x.empresa_distribuidor ? Number(x.empresa_distribuidor) : null, distribuidor: x.nombre_empresa_distribuidor ?? null,
       cliente: x.nombre_cliente ?? null, ciudad: x.nombre_ciudad ?? null, provincia: x.nombre_provincia ?? null,
-      estado: x.estado ?? null, estado_dropshipping: x.estado_dropshipping ?? null, vigente: String(x.vigente) !== '0', actualizado_en: new Date().toISOString(),
+      estado: x.estado ?? null, estado_dropshipping: x.estado_dropshipping ?? null, id_guia_transporte: x.id_guia_transporte ? Number(x.id_guia_transporte) : null, guia: x.guia ?? null, vigente: String(x.vigente) !== '0', actualizado_en: new Date().toISOString(),
     }));
     if (filas.length) await sb('prov_remisiones?on_conflict=cuenta,sucursal,id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates' }, body: JSON.stringify(filas) });
     n += filas.length;
