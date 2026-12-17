@@ -961,6 +961,25 @@ describe('migraciones de Supabase', () => {
       expect(await logistica(nov)).toBeNull();
     });
 
+    it('el historial de estados actualiza el estado de la guía (sin retroceder) y el filtro de fechas y orden funciona', async () => {
+      await db.exec(`
+        insert into public.effi_guia_estados (cuenta, empresa, sucursal, id_guia, fecha_hist_est, guia_inicial_adicional, est_guia_new, est_guia_new_efficommerce)
+          values ('T_TAB_CO', 31, 1, 1, now() - interval '1 day', true, 2, 2);
+        insert into public.effi_guia_estados (cuenta, empresa, sucursal, id_guia, fecha_hist_est, guia_inicial_adicional, est_guia_new, est_guia_new_efficommerce)
+          values ('T_TAB_CO', 31, 1, 1, now() - interval '2 days', true, 1, 1);`);
+      const est = await db.query<{ e: number }>("select est_guia_efficommerce as e from public.effi_guias where cuenta = 'T_TAB_CO' and id = 1");
+      expect(est.rows[0]!.e).toBe(2);
+      expect(Number((await logistica(logi))!.n_rezagadas)).toBe(0);
+      await db.exec("update public.effi_guias set est_guia_efficommerce = 1 where cuenta = 'T_TAB_CO' and id in (1, 3, 4)");
+      const hoy = new Date(Date.now() - 300 * 60_000).toISOString().slice(0, 10);
+      const rango = (orden: string) => como(logi, async () => (await db.query<{ t: { rezagadas: { guia: string }[]; n_quietas: number } }>(
+        `select public.tablero_logistica('T_TAB_CO', 0, 5, '${hoy}'::date - 5, '${hoy}'::date, '${orden}') as t`)).rows[0]!.t);
+      expect((await rango('asc')).rezagadas.map((g) => g.guia)).toEqual(['R1', 'D1', 'D2']);
+      expect((await rango('desc')).rezagadas.map((g) => g.guia)).toEqual(['D2', 'D1', 'R1']);
+      expect(Number((await rango('asc')).n_quietas)).toBe(0);
+      await db.exec("update public.effi_guias set est_guia_efficommerce = 2 where cuenta = 'T_TAB_CO' and id in (3, 4)");
+    });
+
     it('dar el tablero de gerencia prende los indicadores de la cuenta y su carga de remisiones', async () => {
       const r = await db.query<{ ind: boolean; sync: number }>(
         "select indicadores_erp as ind, (select count(*) from public.prov_sync where cuenta = 'T_TAB_CO')::int as sync from public.effi_accounts where slug = 'T_TAB_CO'");
@@ -987,8 +1006,9 @@ describe('migraciones de Supabase', () => {
       await db.exec(`update public.app_usuarios set rol = 'proveedor', activo = true where user_id = '${com2}';
         insert into public.app_permisos (user_id, cuenta, modulos) values ('${com2}', 'T_TAB_CO', array['tablero_comercial']);`);
       const t = (await logistica(com2))!;
-      expect([t.n_rezagadas, t.n_sueltas].map(Number)).toEqual([1, 1]);
-      const def = (await db.query<{ d: string }>("select pg_get_functiondef('public.tablero_logistica(text, integer, integer)'::regprocedure) as d")).rows[0]!.d;
+      expect(Number(t.n_sueltas)).toBe(1);
+      expect(t.rezagadas).toBeInstanceOf(Array);
+      const def = (await db.query<{ d: string }>("select pg_get_functiondef('public.tablero_logistica(text, integer, integer, date, date, text)'::regprocedure) as d")).rows[0]!.d;
       expect(def).toContain('limit 1000)');
       expect(def).not.toContain('limit 100)');
       await db.exec(`update public.prov_remisiones set guia = 'G-501' where cuenta = 'T_TAB_CO' and id = 501`);

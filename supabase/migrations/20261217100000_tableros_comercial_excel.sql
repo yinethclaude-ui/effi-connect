@@ -41,7 +41,8 @@ language sql stable security definer set search_path = '' set timezone = 'UTC' a
   ),
   rr as (select * from r where dia between p_desde and p_hasta),
   g as (
-    select public.effi_estado_unificado(x.est_guia_efficommerce) as est,
+    select case when x.fecha_recaudo is not null then 'ENTREGADO' when x.est_guia_efficommerce is null then 'SIN_ESTADO'
+      else public.effi_estado_unificado(x.est_guia_efficommerce) end as est,
       coalesce(x.nombre_transportadora_efficommerce, x.nombre_transportadora, 'Sin transportadora') as transportadora,
       coalesce(x.valor_recaudo, 0) as recaudo
     from public.effi_guias x

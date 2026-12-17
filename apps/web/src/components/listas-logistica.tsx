@@ -5,10 +5,10 @@ import { BotonExcel } from "./boton-excel";
 
 // Listas de los tableros de logística (con Excel) y comercial (solo consulta: sin la prop excel no hay descarga).
 export type Guia = { sucursal: number; id: number; guia: string | null; fecha_trans: string; nombre_destinatario?: string; destinatario?: string; ciudad?: string; transportadora?: string; dropshipper?: string | null; contenido?: string; dias?: number; est?: string; estado?: string; ultimo_cambio?: string; telefono?: string; direccion?: string; grupo?: number };
-export type Remision = { sucursal: number; id: number; fecha_trans: string; total: number; cliente: string | null; dropshipper: string | null; ciudad: string | null; estado: string | null };
-export type Transp = { transportadora: string; guias: number; entregadas: number; devoluciones: number; abiertas: number; efectividad: number | null };
+export type Remision = { sucursal: number; id: number; fecha_trans: string; total: number; cliente: string | null; dropshipper: string | null; ciudad: string | null; estado: string | null; estado_dropshipping?: string | null };
+export type Transp = { transportadora: string; guias: number; entregadas: number; devoluciones: number; abiertas: number; efectividad: number | null; flete?: number; dias_entrega?: number | null };
 export type DatosLogistica = {
-  hoy: string; estados_hoy: Record<string, number>; estados_30d: Record<string, number>;
+  hoy: string; desde: string; hasta: string; filtrado: boolean; estados_rango: Record<string, number>; estados_hoy: Record<string, number>; estados_30d: Record<string, number>;
   n_rezagadas: number; rezagadas: Guia[]; n_quietas: number; quietas: Guia[];
   n_duplicados: number; duplicados: Guia[]; remisiones_cargadas: boolean; n_sueltas: number; sueltas: Remision[]; transportadoras: Transp[];
 };
@@ -16,6 +16,7 @@ export type DatosLogistica = {
 export const ESTADOS = [
   { id: "PENDIENTE", label: "Generadas sin salir" }, { id: "EN_TRANSITO", label: "En tránsito" }, { id: "NOVEDAD", label: "Con novedad" },
   { id: "EN_OFICINA", label: "En oficina" }, { id: "ENTREGADO", label: "Entregadas" }, { id: "DEVOLUCION", label: "Devueltas" },
+  { id: "SIN_ESTADO", label: "Sin estado en Effi (transportadora propia o manual)" },
 ];
 export const NOMBRE_ESTADO: Record<string, string> = Object.fromEntries(ESTADOS.map((e) => [e.id, e.label]));
 
@@ -36,7 +37,7 @@ export function ListaGuias({ filas, total, vacio, cols, excel }: { filas: Guia[]
   ];
   return (
     <>
-      <Cabeza texto={total > vista.length ? `Se muestran las ${vista.length} más antiguas de ${entero(total)}${excel ? `; el Excel trae ${entero(filas.length)}` : ""}.` : `${entero(total)} guías.`}
+      <Cabeza texto={total > vista.length ? `Se muestran ${vista.length} de ${entero(total)}${excel ? `; el Excel trae ${entero(filas.length)}` : ""}.` : `${entero(total)} guías.`}
         excel={excel && <BotonExcel nombre={excel} hoja={cols === "quieta" ? "Sin movimiento" : "Rezagadas"} filas={hoja} />} />
       <TablaScroll>
         <thead><tr>
@@ -94,8 +95,8 @@ export function Sueltas({ filas, total, cuenta, excel }: { filas: Remision[]; to
   if (!filas.length) return <Vacio>Todas las remisiones de los últimos 30 días tienen guía.</Vacio>;
   const vista = filas.slice(0, MOSTRAR);
   const hoja = [
-    ["Remisión", "Fecha", "Cliente", "Dropshipper", "Ciudad", "Total"],
-    ...filas.map((r) => [`${r.sucursal}-${r.id}`, local(r.fecha_trans), r.cliente ?? "", r.dropshipper ?? "Venta directa", r.ciudad ?? "", Number(r.total)]),
+    ["Remisión", "Fecha", "Cliente", "Dropshipper", "Estado dropshipping", "Ciudad", "Total"],
+    ...filas.map((r) => [`${r.sucursal}-${r.id}`, local(r.fecha_trans), r.cliente ?? "", r.dropshipper ?? "Venta directa", r.estado_dropshipping ?? "", r.ciudad ?? "", Number(r.total)]),
   ];
   return (
     <>
