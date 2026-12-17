@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
+import Link from "next/link";
 import { exigirModulo } from "@/lib/supabase/server";
-import { cambio, cuentasTablero, num, type Indicadores } from "@/lib/tableros";
+import { cambio, cuentasTablero, indicadoresPeriodo, num } from "@/lib/tableros";
+import { PERIODOS, leerPeriodo, textoRango } from "@/lib/periodo-tablero";
 import { hoyBogota } from "@/lib/filtros";
 import { dinero, entero, haceCuanto } from "@/lib/formato";
 import { CabeceraTablero, Delta, Ranking, SinCuenta, Tarjeta, type Luz } from "@/components/tableros";
@@ -9,8 +11,10 @@ import type { DatosLogistica } from "@/components/listas-logistica";
 
 // 🧑‍💼 Tablero de gerencia. Arriba, siempre abiertas, las prioridades del día (lo que está en rojo o naranja, en una
 // línea cada una). Debajo, plegadas para no saturar: financiero, logística y comercial con sus indicadores de gestión.
-// Fuentes: guías del panel (tablero_logistica, al minuto), remisiones (tablero_comercial) e indicadores de Effi del mes
-// (tablero_indicadores, cada 30 min).
+// Fuentes: guías del panel (tablero_logistica, al minuto), remisiones (tablero_comercial) e indicadores de Effi
+// (tablero_indicadores, cada 30 min; un rango personalizado se trae de Effi al pedirlo).
+// Periodo: hoy, ayer, 7 días, este mes, mes anterior o fechas a elección (?d=&h=). Ventas, gastos, compras, guías y
+// remisiones siguen el periodo; cartera, bancos, inventario, nómina y las prioridades de despacho son siempre de hoy.
 type Alerta = { clave: string; titulo: string; cantidad: number; valor: number | null; nivel: string; enlace?: string };
 type Comercial = { remisiones_cargadas: boolean; n: number; total: number; n_dropshipping: number; total_dropshipping: number; dropshippers: { nombre: string; remisiones: number; total: number }[] };
 type Prioridad = { luz: "rojo" | "naranja"; texto: string; detalle?: string; href?: string };
@@ -38,16 +42,20 @@ export default async function TableroGerenciaPage({ searchParams }: PageProps<"/
   const sp = await searchParams;
   const { supabase, cuentas, cuenta } = await cuentasTablero("tablero_gerencia", sp.c);
   const hoy = hoyBogota();
-  const mes = `${hoy.slice(0, 8)}01`;
-  const [{ data: ind }, { data: log }, { data: com }] = cuenta
+  const per = leerPeriodo(sp, hoy);
+  const [{ ind: i, error: errorEffi }, { data: log }, { data: logPer }, { data: com }] = cuenta
     ? await Promise.all([
-      supabase.rpc("tablero_indicadores", { p_cuenta: cuenta, p_periodo: "mes" }),
+      indicadoresPeriodo(supabase, cuenta, per),
       supabase.rpc("tablero_logistica", { p_cuenta: cuenta }),
-      supabase.rpc("tablero_comercial", { p_cuenta: cuenta, p_desde: mes, p_hasta: hoy }),
+      supabase.rpc("tablero_logistica", { p_cuenta: cuenta, p_desde: per.desde, p_hasta: per.hasta }),
+      supabase.rpc("tablero_comercial", { p_cuenta: cuenta, p_desde: per.desde, p_hasta: per.hasta }),
     ])
-    : [{ data: null }, { data: null }, { data: null }];
-  const i = (ind ?? {}) as Indicadores;
-  const l = log as DatosLogistica | null;
+    : [{ ind: {} }, { data: null }, { data: null }, { data: null }];
+  const l = log as DatosLogistica | null; // de hoy: rezagadas, sueltas, duplicados, sin movimiento
+  const lp = logPer as DatosLogistica | null; // del periodo: guías por transportadora
+  const enPeriodo = per.id === "hoy" || per.id === "ayer" ? per.label.toLowerCase() : per.id === "mes" ? "este mes" : per.id === "mes_ant" ? "el mes anterior" : per.id === "7d" ? "los últimos 7 días" : `del ${textoRango(per.desde, per.hasta)}`;
+  const delPer = per.id === "hoy" || per.id === "ayer" ? `de ${per.label.toLowerCase()}` : per.id === "mes" ? "del mes" : per.id === "mes_ant" ? "del mes anterior" : per.id === "7d" ? "de 7 días" : "del periodo";
+  const qs = (extra: Record<string, string>) => `/tablero/gerencia?${new URLSearchParams({ ...(cuenta ? { c: cuenta } : {}), ...extra })}`;
   const c = com as Comercial | null;
   const $ = (x: unknown) => (cuenta ? dinero(x, cuenta) : String(x));
   const v = i.ventas?.kpis ?? {}, va = i.ventas?.kpis_anterior ?? {};
@@ -70,7 +78,7 @@ export default async function TableroGerenciaPage({ searchParams }: PageProps<"/
   const dia = Number(hoy.slice(8, 10));
   const nominas = num(no.nominas);
   const usaNomina = !!i.nomina && (nominas > 0 || num(i.nomina?.kpis_anterior?.nominas) > 0 || num(no.empleados) > 0);
-  const t30 = l?.transportadoras ?? [];
+  const t30 = lp?.transportadoras ?? [];
   const tot = t30.reduce((a, t) => ({ g: a.g + num(t.guias), e: a.e + num(t.entregadas), d: a.d + num(t.devoluciones), f: a.f + num(t.flete) }), { g: 0, e: 0, d: 0, f: 0 });
   const efectividad = tot.e + tot.d ? tot.e / (tot.e + tot.d) : null;
   const pctDevol = tot.e + tot.d ? tot.d / (tot.e + tot.d) : null;
@@ -91,7 +99,7 @@ export default async function TableroGerenciaPage({ searchParams }: PageProps<"/
   if (cajaNegativa) pr.push({ luz: "rojo", texto: `Saldo negativo en ${num(te.saldo_cajas) < 0 ? "cajas" : "bancos"}: ${$(num(te.saldo_cajas) < 0 ? te.saldo_cajas : te.saldo_bancos)}`, detalle: "Suele ser un pago registrado sin su ingreso" });
   if (pctVencido != null && pctVencido >= 0.4) pr.push({ luz: "rojo", texto: `Cartera vencida: ${$(car.cxc_vencida)} (${pctTxt(pctVencido)} de lo que nos deben)` });
   if (efectividad != null && efectividad < 0.7) pr.push({ luz: efectividad < 0.6 ? "rojo" : "naranja", texto: `Efectividad de entrega en ${pctTxt(efectividad)} (meta 70 %)` });
-  if (cambioVentas != null && cambioVentas <= -0.15) pr.push({ luz: "naranja", texto: `Ventas del mes ${pctTxt(-cambioVentas)} por debajo del periodo anterior` });
+  if (cambioVentas != null && cambioVentas <= -0.15) pr.push({ luz: "naranja", texto: `Ventas ${delPer} ${pctTxt(-cambioVentas)} por debajo del periodo anterior` });
   if (usaNomina && nominas === 0 && dia >= 28) pr.push({ luz: "rojo", texto: "La nómina del mes no se ha liquidado" });
   if (num(inv.bajo_minimo) > 0) pr.push({ luz: "naranja", texto: `${entero(inv.bajo_minimo)} artículos por debajo del stock mínimo` });
   pr.sort((a, b) => (a.luz === b.luz ? 0 : a.luz === "rojo" ? -1 : 1));
@@ -101,7 +109,27 @@ export default async function TableroGerenciaPage({ searchParams }: PageProps<"/
   return (
     <div className="space-y-4">
       <CabeceraTablero titulo="🧑‍💼 Tablero de gerencia" ruta="/tablero/gerencia" cuentas={cuentas} cuenta={cuenta}
-        detalle={<>Guías al minuto; cifras de Effi cada 30 min{actualizado ? ` (última ${haceCuanto(actualizado)})` : ""}. Toca una sección para abrirla.</>} />
+        detalle={<>Viendo <b className="text-text">{per.label}</b>{per.id !== "rango" ? ` (${textoRango(per.desde, per.hasta)})` : ""}. Guías al minuto; cifras de Effi {per.id === "rango" ? "traídas al pedir el rango" : "cada 30 min"}{actualizado ? ` (última ${haceCuanto(actualizado)})` : ""}. Toca una sección para abrirla.</>}
+        extra={
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <div className="inline-flex flex-wrap rounded-xl border border-line bg-tint/[0.02] p-0.5 text-xs">
+              {PERIODOS.map((p) => (
+                <Link key={p.id} href={qs({ p: p.id })} className={`rounded-lg px-3 py-1 font-semibold transition-colors ${p.id === per.id ? "bg-blue/25 text-text" : "text-muted hover:text-text"}`}>{p.label}</Link>
+              ))}
+            </div>
+            <form method="get" action="/tablero/gerencia" className={`inline-flex flex-wrap items-center gap-1.5 rounded-xl border p-0.5 pl-2 text-xs ${per.id === "rango" ? "border-blue/50 bg-blue/10" : "border-line"}`}>
+              {cuenta && <input type="hidden" name="c" value={cuenta} />}
+              <span className="text-muted">Personalizado</span>
+              <input type="date" name="d" required defaultValue={per.desde} max={hoy} aria-label="Desde" className="rounded-lg border border-line bg-transparent px-1.5 py-1 text-text" />
+              <span className="text-muted">a</span>
+              <input type="date" name="h" required defaultValue={per.hasta} max={hoy} aria-label="Hasta" className="rounded-lg border border-line bg-transparent px-1.5 py-1 text-text" />
+              <button className="rounded-lg bg-blue/25 px-3 py-1 font-semibold text-text hover:bg-blue/35">Ver</button>
+            </form>
+          </div>
+        } />
+      {cuenta && errorEffi && (
+        <div className="card border-l-4 border-l-amber p-3 text-xs text-muted">No se pudieron traer de Effi las ventas, compras y clientes de estas fechas ({errorEffi}). Las guías y remisiones sí están al día; vuelve a intentar en un momento.</div>
+      )}
       {!cuenta ? <SinCuenta /> : (
         <>
           {/* Prioridades: siempre abiertas y en poco espacio */}
@@ -123,17 +151,17 @@ export default async function TableroGerenciaPage({ searchParams }: PageProps<"/
 
           <Seccion titulo="💰 Financiero y contable" resumen={i.ventas ? `Ventas ${$(ventas)} · margen ${pctTxt(margenBruto)} · caja ${$(te.saldo_total)}` : "Llega en la próxima actualización"}>
             <Grilla>
-              <Tarjeta titulo="Ventas del mes" valor={$(ventas)} luz={cambioVentas == null ? "gris" : luzSi(cambioVentas <= -0.15, cambioVentas < 0)} nota={<Delta v={cambioVentas} />} />
+              <Tarjeta titulo={`Ventas ${delPer}`} valor={$(ventas)} luz={cambioVentas == null ? "gris" : luzSi(cambioVentas <= -0.15, cambioVentas < 0)} nota={<Delta v={cambioVentas} />} />
               <Tarjeta titulo="Margen bruto" valor={pctTxt(margenBruto)} luz={margenBruto == null ? "gris" : luzSi(margenBruto < 0.25, margenBruto < 0.35)} nota={`Ventas − costo de lo vendido (${$(v.costo)})`} />
-              <Tarjeta titulo="Resultado aproximado" valor={$(resultado)} luz={!i.ventas ? "gris" : luzSi(resultado < 0)} nota={gastos ? `Margen − gastos (${$(gastos)})` : "Sin gastos registrados en Effi este mes"} />
-              <Tarjeta titulo="Gastos del mes" valor={$(gastos)} luz="gris" nota={ventas && gastos ? `${pctTxt(gastos / ventas)} de las ventas` : "Comprobantes de egreso en Effi"} />
-              <Tarjeta titulo="Nos deben" valor={$(car.cxc_total)} luz={pctVencido == null ? "gris" : luzSi(pctVencido >= 0.4, pctVencido >= 0.2)} nota={`Vencido ${$(car.cxc_vencida)} (${pctTxt(pctVencido)})`} />
+              <Tarjeta titulo="Resultado aproximado" valor={$(resultado)} luz={!i.ventas ? "gris" : luzSi(resultado < 0)} nota={gastos ? `Margen − gastos (${$(gastos)})` : `Sin gastos registrados en Effi ${enPeriodo}`} />
+              <Tarjeta titulo={`Gastos ${delPer}`} valor={$(gastos)} luz="gris" nota={ventas && gastos ? `${pctTxt(gastos / ventas)} de las ventas` : "Comprobantes de egreso en Effi"} />
+              <Tarjeta titulo="Nos deben (hoy)" valor={$(car.cxc_total)} luz={pctVencido == null ? "gris" : luzSi(pctVencido >= 0.4, pctVencido >= 0.2)} nota={`Vencido ${$(car.cxc_vencida)} (${pctTxt(pctVencido)})`} />
               <Tarjeta titulo="Días para cobrar" valor={car.dso != null ? `${entero(Math.round(num(car.dso)))} días` : "—"} luz={car.dso == null ? "gris" : luzSi(num(car.dso) > 30, num(car.dso) > 15)} nota="Promedio (DSO)" />
-              <Tarjeta titulo="Debemos" valor={$(car.cxp_total)} luz={car.pct_cxp_vencida == null ? "gris" : luzSi(num(car.pct_cxp_vencida) >= 40, num(car.pct_cxp_vencida) >= 20)} nota={`Vencido ${$(car.cxp_vencida)}`} />
-              <Tarjeta titulo="Bancos y cajas" valor={$(te.saldo_total)} luz={!i.tesoreria ? "gris" : luzSi(cajaNegativa || num(te.saldo_total) < 0)} nota={`Bancos ${$(te.saldo_bancos)} · Cajas ${$(te.saldo_cajas)}`} />
+              <Tarjeta titulo="Debemos (hoy)" valor={$(car.cxp_total)} luz={car.pct_cxp_vencida == null ? "gris" : luzSi(num(car.pct_cxp_vencida) >= 40, num(car.pct_cxp_vencida) >= 20)} nota={`Vencido ${$(car.cxp_vencida)}`} />
+              <Tarjeta titulo="Bancos y cajas (hoy)" valor={$(te.saldo_total)} luz={!i.tesoreria ? "gris" : luzSi(cajaNegativa || num(te.saldo_total) < 0)} nota={`Bancos ${$(te.saldo_bancos)} · Cajas ${$(te.saldo_cajas)}`} />
               <Tarjeta titulo="Flujo del mes" valor={$(te.flujo_neto)} luz={!i.tesoreria ? "gris" : luzSi(false, num(te.flujo_neto) < 0)} nota={`Entró ${$(te.ingresos)} · Salió ${$(te.egresos)}`} />
-              <Tarjeta titulo="Compras del mes" valor={$(co.compras)} luz="gris" nota={`${entero(co.documentos)} documentos`} />
-              <Tarjeta titulo="Inventario" valor={$(inv.valor_inventario)} luz={luzSi(false, num(inv.bajo_minimo) > 0)} nota={`${entero(inv.bajo_minimo)} bajo mínimo · ${entero(inv.sin_rotacion_90)} sin rotar 90 días`} />
+              <Tarjeta titulo={`Compras ${delPer}`} valor={$(co.compras)} luz="gris" nota={`${entero(co.documentos)} documentos`} />
+              <Tarjeta titulo="Inventario (hoy)" valor={$(inv.valor_inventario)} luz={luzSi(false, num(inv.bajo_minimo) > 0)} nota={`${entero(inv.bajo_minimo)} bajo mínimo · ${entero(inv.sin_rotacion_90)} sin rotar 90 días`} />
               <Tarjeta titulo="Nómina del mes" valor={!usaNomina ? "No se usa" : nominas > 0 ? "Liquidada" : "Sin liquidar"}
                 luz={!usaNomina ? "gris" : nominas > 0 ? "verde" : dia >= 28 ? "rojo" : dia >= 15 ? "naranja" : "verde"}
                 nota={!usaNomina ? "No hay nóminas registradas en Effi" : nominas > 0 ? `${entero(no.empleados)} empleados · ${$(no.total_pagado)} pagado` : "Aún no hay nómina liquidada este mes"} />
@@ -141,18 +169,18 @@ export default async function TableroGerenciaPage({ searchParams }: PageProps<"/
             <p className="text-xs text-muted">Contabilidad: Effi no lleva un registro de asientos pendientes. Para saber si el mes está cerrado, revisa con la contadora el Balance de prueba en Effi.</p>
           </Seccion>
 
-          <Seccion titulo="🚚 Logística" resumen={l ? `${entero(tot.g)} guías en 30 días · efectividad ${pctTxt(efectividad)} · ${entero(l.n_rezagadas)} rezagadas` : undefined}>
+          <Seccion titulo="🚚 Logística" resumen={l ? `${entero(tot.g)} guías ${delPer} · efectividad ${pctTxt(efectividad)} · ${entero(l.n_rezagadas)} rezagadas` : undefined}>
             {l && (
               <>
                 <Grilla>
-                  <Tarjeta titulo="Guías (30 días)" valor={entero(tot.g)} luz="gris" nota={`${entero(tot.e)} entregadas · ${entero(tot.d)} devueltas`} />
+                  <Tarjeta titulo={`Guías ${delPer}`} valor={entero(tot.g)} luz="gris" nota={`${entero(tot.e)} entregadas · ${entero(tot.d)} devueltas`} />
                   <Tarjeta titulo="Efectividad de entrega" valor={pctTxt(efectividad)} luz={efectividad == null ? "gris" : luzSi(efectividad < 0.6, efectividad < 0.7)} nota="Entregadas / (entregadas + devueltas)" />
                   <Tarjeta titulo="Devoluciones" valor={pctTxt(pctDevol)} luz={pctDevol == null ? "gris" : luzSi(pctDevol > 0.25, pctDevol > 0.15)} nota="De las guías ya cerradas" />
                   <Tarjeta titulo="Días de entrega" valor={diasEntrega != null ? `${diasEntrega.toFixed(1).replace(".", ",")} días` : "—"} luz={diasEntrega == null ? "gris" : luzSi(diasEntrega > 6, diasEntrega > 4)} nota="Promedio desde que se crea la guía" />
-                  <Tarjeta titulo="Flete por guía" valor={tot.g ? $(tot.f / tot.g) : "—"} luz="gris" nota={`Total ${$(tot.f)} en 30 días`} />
-                  <Tarjeta titulo="Guías rezagadas" valor={entero(l.n_rezagadas)} luz={luzSi(l.n_rezagadas >= 20, l.n_rezagadas > 0)} nota="Generadas y sin salir" href="/tablero/logistica?v=rezagadas#listas" />
-                  <Tarjeta titulo="Sin movimiento" valor={entero(l.n_quietas)} luz={luzSi(l.n_quietas >= 30, l.n_quietas > 0)} nota={`${entero(l.estados_30d.NOVEDAD ?? 0)} con novedad`} href="/tablero/logistica?v=quietas#listas" />
-                  <Tarjeta titulo="Remisiones sin guía" valor={l.remisiones_cargadas ? entero(l.n_sueltas) : "—"} luz={l.remisiones_cargadas ? luzSi(l.n_sueltas >= 20, l.n_sueltas > 0) : "gris"} nota={`${entero(l.n_duplicados)} posibles duplicados`} href="/tablero/logistica?v=sueltas#listas" />
+                  <Tarjeta titulo="Flete por guía" valor={tot.g ? $(tot.f / tot.g) : "—"} luz="gris" nota={`Total ${$(tot.f)} ${enPeriodo}`} />
+                  <Tarjeta titulo="Rezagadas (hoy)" valor={entero(l.n_rezagadas)} luz={luzSi(l.n_rezagadas >= 20, l.n_rezagadas > 0)} nota="Generadas y sin salir" href="/tablero/logistica?v=rezagadas#listas" />
+                  <Tarjeta titulo="Sin movimiento (hoy)" valor={entero(l.n_quietas)} luz={luzSi(l.n_quietas >= 30, l.n_quietas > 0)} nota={`${entero(l.estados_30d.NOVEDAD ?? 0)} con novedad`} href="/tablero/logistica?v=quietas#listas" />
+                  <Tarjeta titulo="Sin guía (hoy)" valor={l.remisiones_cargadas ? entero(l.n_sueltas) : "—"} luz={l.remisiones_cargadas ? luzSi(l.n_sueltas >= 20, l.n_sueltas > 0) : "gris"} nota={`${entero(l.n_duplicados)} posibles duplicados`} href="/tablero/logistica?v=sueltas#listas" />
                 </Grilla>
                 {t30.length > 0 && (
                   <TablaScroll>
@@ -176,11 +204,11 @@ export default async function TableroGerenciaPage({ searchParams }: PageProps<"/
             <Grilla>
               <Tarjeta titulo="Documentos de venta" valor={entero(v.documentos)} luz="gris" nota={<Delta v={cambio(v.documentos, va.documentos)} />} />
               <Tarjeta titulo="Ticket promedio" valor={$(v.ticket_promedio)} luz="gris" nota={<Delta v={cambio(v.ticket_promedio, va.ticket_promedio)} />} />
-              <Tarjeta titulo="Clientes activos" valor={entero(cl.activos ?? cl.clientes_activos ?? v.clientes)} luz="gris" nota={cl.nuevos != null ? `${entero(cl.nuevos)} nuevos este mes` : undefined} />
+              <Tarjeta titulo="Clientes activos" valor={entero(cl.activos ?? cl.clientes_activos ?? v.clientes)} luz="gris" nota={cl.nuevos != null ? `${entero(cl.nuevos)} nuevos ${enPeriodo}` : undefined} />
               <Tarjeta titulo="Concentración" valor={pctTxt(top3)} luz={top3 == null ? "gris" : luzSi(top3 > 0.7, top3 > 0.5)} nota="Ventas de los 3 dropshippers más grandes" />
             </Grilla>
             <div className="grid gap-3 lg:grid-cols-2">
-              {c?.remisiones_cargadas && <Ranking titulo="Dropshippers del mes" filas={c.dropshippers.slice(0, 5).map((d) => ({ nombre: d.nombre, valor: num(d.total), nota: `${entero(d.remisiones)} rem.` }))} fmt={$} color="var(--green)" />}
+              {c?.remisiones_cargadas && <Ranking titulo={`Dropshippers ${delPer}`} filas={c.dropshippers.slice(0, 5).map((d) => ({ nombre: d.nombre, valor: num(d.total), nota: `${entero(d.remisiones)} rem.` }))} fmt={$} color="var(--green)" />}
               <Ranking titulo="Productos más vendidos" filas={(i.ventas?.graficos?.articulos?.categorias ?? []).slice(0, 5).map((n, k) => ({ nombre: n, valor: num(i.ventas?.graficos?.articulos?.valores?.[k]) }))} fmt={$} />
             </div>
           </Seccion>

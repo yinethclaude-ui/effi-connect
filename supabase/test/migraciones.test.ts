@@ -1000,6 +1000,17 @@ describe('migraciones de Supabase', () => {
       expect([Number(g.total), g.estados.ENTREGADO]).toEqual([4, 1]);
     });
 
+    it('tablero_indicadores_rango: solo el rango pedido más las fotos de hoy, y solo con el módulo', async () => {
+      await db.exec(`insert into public.prov_indicadores (cuenta, periodo, bloque, desde, hasta, datos)
+        values ('T_TAB_CO', 'rango', 'ventas', '2026-11-03', '2026-11-09', '{"kpis":{"ventas":5}}')`);
+      const r = (u: string, d: string, h: string) => como(u, async () => (await db.query<{ t: Record<string, unknown> }>(`select public.tablero_indicadores_rango('T_TAB_CO', '${d}', '${h}') as t`)).rows[0]!.t);
+      expect(Object.keys(await r(geren, '2026-11-03', '2026-11-09')).sort()).toEqual(['nomina', 'ventas']);
+      expect(Object.keys(await r(geren, '2026-11-03', '2026-11-10'))).toEqual(['nomina']);
+      expect(await r(logi, '2026-11-03', '2026-11-09')).toEqual({});
+      await expect(db.exec(`insert into public.prov_indicadores (cuenta, periodo, bloque, desde, hasta, datos)
+        values ('T_TAB_CO', 'semana', 'ventas', '2026-11-03', '2026-11-09', '{}')`)).rejects.toThrow();
+    });
+
     it('comercial consulta rezagadas y remisiones sin guía; logística recibe hasta 1000 filas para el Excel', async () => {
       const com2 = '00000000-0000-0000-0000-000000000034';
       await db.query("insert into auth.users (id, email) values ($1, 'com@example.com')", [com2]);
