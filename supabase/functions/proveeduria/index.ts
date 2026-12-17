@@ -9,6 +9,9 @@
 // Además trae sus remisiones de venta (prov_remisiones) por la API, para "Datos" de la proveeduría: las de los últimos
 // 2 días en cada pasada y, de a 20 días, el historial desde el 1 de enero (prov_sync.avance).
 // POST ...?solo=ventas  ← cron cada 10 min: solo las remisiones (sin indicadores).
+// POST ...?rango=1  { cuenta, desde, hasta }  (cabecera Authorization con la sesión de la persona) ← tablero de gerencia
+//   con fechas personalizadas: trae ventas, compras y clientes de ese rango y los guarda con periodo 'rango'.
+//   Solo si la persona tiene el tablero comercial o de gerencia de esa cuenta.
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -148,8 +151,41 @@ async function refrescar(cuenta: { slug: string; tz_offset_min: number }, key: s
   return { guardados: filas.length, errores };
 }
 
+const RANGO = ['ventas', 'compras', 'clientes'];
+const esFecha = (x: unknown): x is string => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x) && !Number.isNaN(Date.parse(`${x}T12:00:00Z`));
+
+async function porRango(req: Request) {
+  const jwt = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '');
+  const b = await req.json().catch(() => ({})) as { cuenta?: string; desde?: string; hasta?: string };
+  if (!jwt || typeof b.cuenta !== 'string' || !esFecha(b.desde) || !esFecha(b.hasta) || b.desde > b.hasta) return json(400, { ok: false, mensaje: 'Faltan cuenta, desde o hasta' });
+  if (Date.parse(b.hasta) - Date.parse(b.desde) > 400 * DAY_MS) return json(400, { ok: false, mensaje: 'El rango no puede pasar de un año' });
+  // Permiso con la sesión de la persona (no con la llave de servicio).
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/app_cuentas_visibles_en`, {
+    method: 'POST', headers: { apikey: Deno.env.get('SUPABASE_ANON_KEY')!, Authorization: `Bearer ${jwt}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ p_modulos: ['tablero_comercial', 'tablero_gerencia'] }),
+  });
+  const visibles = res.ok ? await res.json() as string[] | null : null;
+  if (!visibles?.includes(b.cuenta)) return json(403, { ok: false, mensaje: 'Sin permiso para esa cuenta' });
+  const keys: { slug: string; api_key: string }[] = await rpc('effi_get_api_keys', {});
+  const key = keys.find((k) => k.slug === b.cuenta)?.api_key;
+  if (!key) return json(409, { ok: false, mensaje: 'La cuenta no tiene API key' });
+  const mcp = new Mcp(key);
+  await mcp.iniciar();
+  const filas: unknown[] = [], errores: string[] = [];
+  for (const bloque of RANGO) {
+    try {
+      filas.push({ cuenta: b.cuenta, periodo: 'rango', bloque, desde: b.desde, hasta: b.hasta, datos: await mcp.indicadores(bloque, b.desde, b.hasta), actualizado_en: new Date().toISOString() });
+    } catch (e) { errores.push(`${bloque}: ${(e as Error).message}`); }
+  }
+  if (filas.length) await sb('prov_indicadores?on_conflict=cuenta,periodo,bloque', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates' }, body: JSON.stringify(filas) });
+  return json(200, { ok: true, guardados: filas.length, errores });
+}
+
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return json(405, { ok: false, mensaje: 'Solo POST' });
+  if (new URL(req.url).searchParams.get('rango') === '1') {
+    try { return await porRango(req); } catch (e) { return json(500, { ok: false, mensaje: String((e as Error).message ?? e).slice(0, 300) }); }
+  }
   const token = req.headers.get('x-sync-token') || '';
   if (!token || !(await rpc('effi_check_sync_token', { p_token: token }))) return json(401, { ok: false, mensaje: 'Token inválido' });
   try {
