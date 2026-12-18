@@ -103,7 +103,7 @@ export function Duplicados({ filas, excel }: { filas: Guia[]; excel?: string }) 
 }
 
 export function Sueltas({ filas, total, cuenta, excel }: { filas: Remision[]; total: number; cuenta: string; excel?: string }) {
-  if (!filas.length) return <Vacio>Todas las remisiones de los últimos 30 días tienen guía.</Vacio>;
+  if (!filas.length) return <Vacio>No hay remisiones sin guía en este periodo.</Vacio>;
   const vista = filas.slice(0, MOSTRAR);
   const hoja = [
     ["Remisión", "Fecha", "Cliente", "Dropshipper", "Estado dropshipping", "Ciudad", "Producto (inventario)", "Total"],
