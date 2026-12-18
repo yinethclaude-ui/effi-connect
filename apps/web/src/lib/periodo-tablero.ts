@@ -43,3 +43,29 @@ export function leerPeriodo(sp: { p?: unknown; d?: unknown; h?: unknown }, hoy: 
   const [desde, hasta] = fechasPeriodo(fijo.id, hoy);
   return { id: fijo.id, desde, hasta, label: fijo.label };
 }
+
+// Tablero de logística: por defecto "esta semana" (lunes a hoy; el lunes solo muestra el lunes). ?d=&h= = fechas a
+// elección (el formulario de las listas). "todo" = sin filtro de fechas.
+export const PERIODOS_LOGISTICA = [
+  { id: "hoy", label: "Hoy", texto: "hoy" }, { id: "ayer", label: "Ayer", texto: "ayer" },
+  { id: "semana", label: "Esta semana", texto: "esta semana" }, { id: "semana_ant", label: "Semana pasada", texto: "la semana pasada" },
+  { id: "mes", label: "Este mes", texto: "este mes" }, { id: "todo", label: "Todo", texto: "los últimos 60 días" },
+] as const;
+export type PeriodoLogistica = { id: (typeof PERIODOS_LOGISTICA)[number]["id"] | "rango"; desde: string | null; hasta: string | null; label: string; texto: string };
+
+export const lunesDe = (iso: string) => sumarDias(iso, -((new Date(`${iso}T12:00:00Z`).getUTCDay() + 6) % 7));
+
+export function periodoLogistica(sp: { p?: unknown; d?: unknown; h?: unknown }, hoy: string): PeriodoLogistica {
+  if (esFecha(sp.d) || esFecha(sp.h)) {
+    const d = esFecha(sp.d) ? sp.d : null, h = esFecha(sp.h) ? sp.h : null;
+    const label = d && h ? textoRango(d, h) : d ? `Desde ${textoRango(d, d)}` : `Hasta ${textoRango(h!, h!)}`;
+    return { id: "rango", desde: d, hasta: h, label, texto: d && h ? `del ${label}` : label.toLowerCase() };
+  }
+  const p = PERIODOS_LOGISTICA.find((x) => x.id === sp.p) ?? PERIODOS_LOGISTICA[2];
+  const lunes = lunesDe(hoy);
+  const [desde, hasta]: [string | null, string | null] =
+    p.id === "hoy" ? [hoy, hoy] : p.id === "ayer" ? [sumarDias(hoy, -1), sumarDias(hoy, -1)]
+    : p.id === "semana" ? [lunes, hoy] : p.id === "semana_ant" ? [sumarDias(lunes, -7), sumarDias(lunes, -1)]
+    : p.id === "mes" ? [`${hoy.slice(0, 8)}01`, hoy] : [null, null];
+  return { id: p.id, desde, hasta, label: p.label, texto: p.texto };
+}
