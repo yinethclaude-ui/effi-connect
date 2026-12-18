@@ -933,8 +933,8 @@ describe('migraciones de Supabase', () => {
             nombre_empresa_distribuidor, t_trans_ref, sucursal_ref, id_ref, ultimo_cambio_estado) values
           ('T_TAB_CO', 31, 1, 1, 'R1', now() - interval '3 days', 1, '111', '1 * Crema A.', 'Drop Uno', 4, 1, 500, null),
           ('T_TAB_CO', 31, 1, 2, 'Q1', now() - interval '12 days', 2, '222', '1 * Gel B.', 'Drop Uno', null, null, null, now() - interval '10 days'),
-          ('T_TAB_CO', 31, 1, 3, 'D1', now() - interval '2 hours', 2, '333', '2 * Crema A.', 'Drop Dos', null, null, null, now()),
-          ('T_TAB_CO', 31, 1, 4, 'D2', now() - interval '1 hour', 2, '333', '2 *  Crema A.', 'Drop Dos', null, null, null, now()),
+          ('T_TAB_CO', 31, 1, 3, 'D1', now() - interval '2 hours', 2, '3333333', '2 * Crema A.', 'Drop Dos', null, null, null, now()),
+          ('T_TAB_CO', 31, 1, 4, 'D2', now() - interval '1 hour', 2, '3333333', '2 *  Crema A.', 'Drop Dos', null, null, null, now()),
           ('T_TAB_CO', 31, 1, 5, 'E1', now() - interval '1 hour', 4, '444', '1 * Gel B.', 'Drop Dos', null, null, null, now());
         insert into public.prov_remisiones (cuenta, sucursal, id, fecha_trans, total, distribuidor, vigente) values
           ('T_TAB_CO', 1, 500, now() - interval '3 days', 1000, 'Drop Uno', true),
@@ -950,9 +950,10 @@ describe('migraciones de Supabase', () => {
 
     it('logística: rezagadas, sin movimiento, duplicados y remisiones sin guía', async () => {
       const t = (await logistica(logi))!;
-      expect([t.n_rezagadas, t.n_quietas, t.n_duplicados, t.n_sueltas].map(Number)).toEqual([1, 1, 1, 1]);
-      expect((t.sueltas as { id: number }[])[0]!.id).toBe(501);
-      expect((t.duplicados as { guia: string }[]).map((d) => d.guia).sort()).toEqual(['D1', 'D2']);
+      // Remisiones sin transacción dropshipping son de oficina: nunca van a "para anular".
+      expect([t.n_rezagadas, t.n_quietas, t.n_duplicados, t.n_sueltas, t.n_oficina].map(Number)).toEqual([1, 1, 1, 0, 1]);
+      expect((t.oficina as { id: number }[])[0]!.id).toBe(501);
+      expect((t.duplicados as { guias: { guia: string }[] }[])[0]!.guias.map((d) => d.guia).sort()).toEqual(['D1', 'D2']);
       expect((t.estados_hoy as Record<string, number>).ENTREGADO).toBe(1);
     });
 
@@ -1007,10 +1008,10 @@ describe('migraciones de Supabase', () => {
           values ('T_TAB_CO', 1, 503, now() - interval '2 hours', 500, 'Drop Dos', true, 77, 3, '2 × Crema Aloe 120 ml');
         update public.prov_remisiones set productos = '1 × Gel Frío 250 ml' where cuenta = 'T_TAB_CO' and id = 501;`);
       const t = (await logistica(logi))!;
-      const dup = t.duplicados as { guia: string; productos: string | null; contenido: string }[];
+      const dup = (t.duplicados as { guias: { guia: string; productos: string | null; contenido: string }[] }[])[0]!.guias;
       expect(dup.map((d) => d.productos)).toEqual(['2 × Crema Aloe 120 ml', '2 × Crema Aloe 120 ml']);
       expect(dup[0]!.contenido).toContain('Crema A');
-      expect((t.sueltas as { id: number; productos: string }[]).find((r) => r.id === 501)!.productos).toBe('1 × Gel Frío 250 ml');
+      expect((t.oficina as { id: number; productos: string }[]).find((r) => r.id === 501)!.productos).toBe('1 × Gel Frío 250 ml');
     });
 
     it('reconciliación: encola volver a leer guías (sin duplicar el job) y remisiones; remisiones sin guía con "Todo" mira 90 días', async () => {
@@ -1028,7 +1029,7 @@ describe('migraciones de Supabase', () => {
       await db.exec(`insert into public.prov_remisiones (cuenta, sucursal, id, fecha_trans, total, distribuidor, vigente)
         values ('T_TAB_CO', 1, 600, now() - interval '70 days', 100, 'Drop Viejo', true)`);
       const t = (await logistica(logi))!;
-      expect((t.sueltas as { id: number }[]).some((r) => r.id === 600)).toBe(true);
+      expect((t.oficina as { id: number }[]).some((r) => r.id === 600)).toBe(true);
       await db.exec("delete from public.prov_remisiones where cuenta = 'T_TAB_CO' and id = 600");
     });
 
@@ -1049,14 +1050,119 @@ describe('migraciones de Supabase', () => {
       await db.exec(`update public.app_usuarios set rol = 'proveedor', activo = true where user_id = '${com2}';
         insert into public.app_permisos (user_id, cuenta, modulos) values ('${com2}', 'T_TAB_CO', array['tablero_comercial']);`);
       const t = (await logistica(com2))!;
-      expect(Number(t.n_sueltas)).toBe(1);
+      expect(Number(t.n_oficina)).toBe(1);
       expect(t.rezagadas).toBeInstanceOf(Array);
       const def = (await db.query<{ d: string }>("select pg_get_functiondef('public.tablero_logistica(text, integer, integer, date, date, text)'::regprocedure) as d")).rows[0]!.d;
       expect(def).toContain('limit 1000)');
       expect(def).not.toContain('limit 100)');
       await db.exec(`update public.prov_remisiones set guia = 'G-501' where cuenta = 'T_TAB_CO' and id = 501`);
-      expect(Number((await logistica(com2))!.n_sueltas)).toBe(0);
+      expect(Number((await logistica(com2))!.n_oficina)).toBe(0);
       await db.exec(`update public.prov_remisiones set guia = null where cuenta = 'T_TAB_CO' and id = 501`);
+    });
+  });
+
+  describe('logística: reglas de proveedor dropshipping', () => {
+    const lg = '00000000-0000-0000-0000-000000000041';
+    const cm = '00000000-0000-0000-0000-000000000042';
+    const tab = (u: string, d?: string) => como(u, async () => (await db.query<{ t: Record<string, any> | null }>(
+      d ? `select public.tablero_logistica('T_LOG2', 1, 5, '${d}'::date, null, 'asc') as t` : `select public.tablero_logistica('T_LOG2') as t`)).rows[0]!.t!);
+    beforeAll(async () => {
+      await db.query("insert into auth.users (id, email) values ($1, 'lg2@example.com'), ($2, 'cm2@example.com')", [lg, cm]);
+      await db.exec(`
+        insert into public.effi_accounts (slug, nombre, tipo, pais, divisa, empresa_id) values ('T_LOG2', 'Prov', 'proveeduria', 'CO', 'COP', 60);
+        update public.app_usuarios set rol = 'proveedor', activo = true, nombre = 'Logi Dos' where user_id in ('${lg}', '${cm}');
+        insert into public.app_permisos (user_id, cuenta, modulos) values ('${lg}', 'T_LOG2', array['tablero_logistica']), ('${cm}', 'T_LOG2', array['tablero_comercial']);
+        insert into public.effi_guias (cuenta, empresa, sucursal, id, guia, fecha_trans, est_guia_efficommerce, id_destinatario, telefonos_destinatario,
+            nombre_destinatario, direccion_destinatario, contenido, nombre_empresa_distribuidor, transaccion_dropshipping, fecha_anular, vigente, ultimo_cambio_estado) values
+          ('T_LOG2', 901, 1, 1, 'G1', now() - interval '3 days', 1, '10000001', '3000000001', 'Ana', 'Calle 1', 'Vestido A', 'Drop A', 210, null, true, null),
+          ('T_LOG2', 901, 1, 2, 'G2', now() - interval '3 days', 1, '10000002', '3000000002', 'Beto', 'Calle 2', 'Vestido B', 'Drop A', 200, null, true, null),
+          ('T_LOG2', 901, 1, 3, 'G3', now() - interval '20 days', 1, '10000003', '3000000003', 'Caro', 'Calle 3', 'Vestido C', 'Drop A', 201, now() - interval '19 days', false, null),
+          ('T_LOG2', 901, 1, 4, 'G4', now() - interval '3 days', 2, '10000004', '3000000004', 'Dani', 'Calle 4', 'Vestido D', 'Drop A', 211, null, true, now()),
+          ('T_LOG2', 901, 1, 5, 'G5', now() - interval '12 days', 2, '10000005', '3000000005', 'Eli', 'Calle 5', 'Vestido E', 'Drop A', 212, null, true, now() - interval '10 days'),
+          ('T_LOG2', 902, 1, 6, 'G6', now() - interval '30 hours', 1, '20000006', '3001234567', 'Fabio', 'Calle 6', '1 * Blusa Sofi', 'Drop B', 220, null, true, null),
+          ('T_LOG2', 903, 1, 7, 'G7', now() - interval '28 hours', 1, '20000007', '313 3001234567', 'Fabio R', 'Calle 6 sur', '1 * BLUSA  SOFI', 'Drop C', 300, null, true, null),
+          ('T_LOG2', 902, 1, 8, 'G8', now() - interval '2 days', 2, null, null, 'José  Pérez', 'Cra 5 # 10', 'Gorra', 'Drop B', 230, null, true, now()),
+          ('T_LOG2', 903, 1, 9, 'G9', now() - interval '1 day', 2, null, null, 'jose perez', 'CRA 5 #10', 'Bolso', 'Drop C', 231, null, true, now());
+        insert into public.prov_remisiones (cuenta, sucursal, id, id_transaccion, fecha_trans, total, subtotal, impuestos, distribuidor, vigente,
+            transaccion_dropshipping, estado_dropshipping, est_transaccion_dropshipping, id_relacion_despacho, prefijo_relacion_despacho, detalles) values
+          ('T_LOG2', 1, 200, 'PPAL-200', now() - interval '3 days', 119, 100, 19, 'Drop A', true, 200, 'Aprobada', 2, 164, 'PPAL', null),
+          ('T_LOG2', 1, 201, 'PPAL-201', now() - interval '20 days', 119, 100, 19, 'Drop A', true, 201, 'Rechazada', 3, null, null,
+            '[{"referencia":"R1","descripcion":"Vestido C","cantidad":1,"subtotal":100,"iva":19}]'),
+          ('T_LOG2', 1, 202, 'PPAL-202', now() - interval '40 days', 238, 200, 38, 'Drop A', true, 202, 'Rechazada', 3, null, null, null),
+          ('T_LOG2', 1, 203, 'PPAL-203', now() - interval '5 days', 119, 100, 19, 'Drop A', true, 203, 'Pendiente de aprobación', 1, null, null, null),
+          ('T_LOG2', 1, 204, 'PPAL-204', now() - interval '1 hour', 119, 100, 19, 'Drop A', true, 204, 'Pendiente de aprobación', 1, null, null, null),
+          ('T_LOG2', 1, 205, 'PPAL-205', now() - interval '6 days', 119, 100, 19, 'Drop A', true, 205, 'Rechazada', 3, 130, 'PPAL', null),
+          ('T_LOG2', 1, 206, 'PPAL-206', now() - interval '6 days', 119, 100, 19, 'Drop A', true, 206, 'Aprobada', 2, null, null, null),
+          ('T_LOG2', 1, 207, 'PPAL-207', now() - interval '6 days', 119, 100, 19, null, true, null, null, null, 120, 'PPAL', null),
+          ('T_LOG2', 1, 208, 'PPAL-208', now() - interval '6 days', 119, 100, 19, 'Drop A', false, 208, 'Rechazada', 3, null, null, null),
+          ('T_LOG2', 1, 300, 'PPAL-300', now() - interval '28 hours', 119, 100, 19, 'Drop C', true, 300, 'Aprobada', 2, null, null, null);
+      `);
+    });
+
+    it('rezagadas, despachadas sin escaneo, anuladas fuera y sin movimiento con el estado actual', async () => {
+      const t = await tab(lg);
+      expect((t.rezagadas as { guia: string }[]).map((g) => g.guia).sort()).toEqual(['G1', 'G6', 'G7']);
+      expect((t.sin_escaneo as { guia: string; relacion: string; remision: string }[]).map((g) => [g.guia, g.relacion, g.remision])).toEqual([['G2', 'PPAL-164', 'PPAL-200']]);
+      expect((t.quietas as { guia: string }[]).map((g) => g.guia)).toEqual(['G5']);
+      expect(t.sync).toHaveProperty('remisiones_completas');
+    });
+
+    it('remisiones: para anular (rechazadas de cualquier fecha y pendientes de más de 2 días), en espera, revisar y oficina, y el cuadre', async () => {
+      const t = await tab(lg);
+      const anular = t.sueltas as { remision: string; situacion: string; guias_anuladas: string | null; detalles: unknown }[];
+      expect(anular.map((r) => r.remision)).toEqual(['PPAL-202', 'PPAL-201', 'PPAL-203']);
+      expect(anular.find((r) => r.remision === 'PPAL-201')).toMatchObject({ situacion: 'Guía anulada', guias_anuladas: 'G3' });
+      expect(anular.find((r) => r.remision === 'PPAL-202')!.situacion).toBe('Nunca tuvo guía');
+      expect((t.espera as { remision: string }[]).map((r) => r.remision)).toEqual(['PPAL-204']);
+      const rev = t.revisar as { remision: string; situacion: string }[];
+      expect(rev.map((r) => r.remision)).toEqual(['PPAL-205', 'PPAL-206']);
+      expect(rev[0]!.situacion).toContain('relación de despacho PPAL-130');
+      expect((t.oficina as { remision: string }[]).map((r) => r.remision)).toEqual(['PPAL-207']);
+      expect(t.cuadre).toEqual({ total: 8, con_guia: 2, en_relacion: 1, anular: 3, espera: 1, revisar: 1, cuadra: true });
+      // Con filtro de fechas: las rechazadas viejas quedan fuera del periodo, pero se avisa cuántas.
+      const sem = await tab(lg, new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10));
+      expect(Number(sem.n_sueltas)).toBe(1);
+      expect(Number(sem.n_anular_fuera)).toBe(2);
+    });
+
+    it('duplicados: mismo teléfono o nombre + dirección estándar en 3 días, de cualquier dropshipper, con prioridad', async () => {
+      const t = await tab(lg);
+      const d = t.duplicados as { prioridad: string; tipo: string; guias: { guia: string; remision: string | null }[] }[];
+      expect(d.map((x) => [x.prioridad, x.tipo, x.guias.map((g) => g.guia).join(',')])).toEqual([
+        ['urgente', 'distintos_dropshippers', 'G6,G7'],
+        ['media', 'productos_distintos', 'G8,G9'],
+      ]);
+    });
+
+    it('decidir un duplicado: nota obligatoria, solo logística; la otra guía y su remisión pasan a anular; una tercera guía vuelve a alertar', async () => {
+      const decidir = (u: string, nota: string) => como(u, () => db.query(
+        `select public.logistica_decidir_duplicado('T_LOG2', array['902-1-6', '903-1-7'], 'duplicado', '902-1-6', $1)`, [nota]));
+      await expect(decidir(cm, 'Confirmado con el dropshipper')).rejects.toThrow();
+      await expect(decidir(lg, 'ok')).rejects.toThrow();
+      await decidir(lg, 'Confirmado por WhatsApp con Drop C');
+      const t = await tab(lg);
+      expect((t.duplicados as unknown[]).length).toBe(1);
+      expect((t.guias_por_anular as { guia: string; nota: string }[]).map((g) => [g.guia, g.nota])).toEqual([['G7', 'Confirmado por WhatsApp con Drop C']]);
+      expect((t.sueltas as { remision: string; situacion: string }[]).find((r) => r.remision === 'PPAL-300')!.situacion).toBe('Duplicado confirmado');
+      expect(t.duplicados_confirmados).toEqual([{ dropshipper: 'Drop C', n: 1 }]);
+      const quien = await db.query<{ usuario: string }>("select usuario from public.logistica_duplicados where cuenta = 'T_LOG2'");
+      expect(quien.rows[0]!.usuario).toBe('Logi Dos');
+      await db.exec(`insert into public.effi_guias (cuenta, empresa, sucursal, id, guia, fecha_trans, est_guia_efficommerce, telefonos_destinatario, contenido, nombre_empresa_distribuidor, vigente)
+        values ('T_LOG2', 904, 1, 10, 'G10', now() - interval '20 hours', 1, '3001234567', 'Blusa Sofi', 'Drop D', true)`);
+      const t2 = await tab(lg);
+      expect((t2.duplicados as { guias: { guia: string }[] }[])[0]!.guias.map((g) => g.guia)).toEqual(['G6', 'G7', 'G10']);
+      expect((t2.duplicados as { antes: unknown[] }[])[0]!.antes).toHaveLength(1);
+    });
+
+    it('relectura: la relación de despacho de la guía se copia tal cual y un cambio de estado marca el último cambio', async () => {
+      const fila = (rel: string | null) => JSON.stringify([{ empresa: '901', sucursal: '1', id: '1', fecha_trans: new Date().toISOString(), est_guia_efficommerce: '1', id_relacion_despacho: rel, prefijo_relacion_despacho: rel ? 'PPAL' : null }]);
+      await db.query(`select public.effi_upsert_guias('T_LOG2', $1::jsonb)`, [fila('99')]);
+      expect((await db.query<{ r: string }>("select id_relacion_despacho::text r from public.effi_guias where cuenta = 'T_LOG2' and id = 1")).rows[0]!.r).toBe('99');
+      await db.query(`select public.effi_upsert_guias('T_LOG2', $1::jsonb)`, [fila(null)]);
+      expect((await db.query<{ r: string | null }>("select id_relacion_despacho::text r from public.effi_guias where cuenta = 'T_LOG2' and id = 1")).rows[0]!.r).toBeNull();
+      await db.exec("update public.effi_guias set est_guia_efficommerce = 4 where cuenta = 'T_LOG2' and id = 5");
+      const u = await db.query<{ ok: boolean }>("select ultimo_cambio_estado > now() - interval '1 minute' as ok from public.effi_guias where cuenta = 'T_LOG2' and id = 5");
+      expect(u.rows[0]!.ok).toBe(true);
     });
   });
 });

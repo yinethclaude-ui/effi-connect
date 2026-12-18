@@ -108,6 +108,18 @@ function productos(x: Record<string, unknown>) {
   return det.map((d) => `${Number(d.cantidad ?? 1).toLocaleString('es-CO', { maximumFractionDigits: 3 })} × ${String(d.descripcion ?? '').trim()}`).join(' · ').slice(0, 1000);
 }
 
+// Detalle para el consolidado de productos: referencia, descripción, cantidad, subtotal sin IVA (precio × cantidad −
+// descuento) e IVA de la línea, a precio de venta de la empresa.
+function detalles(x: Record<string, unknown>) {
+  const det = x.lista_detalles as Record<string, string | number | null>[] | undefined;
+  if (!Array.isArray(det) || !det.length) return null;
+  return det.map((d) => {
+    const cant = Number(d.cantidad ?? 0);
+    return { referencia: d.referencia ?? null, descripcion: String(d.descripcion ?? '').trim(), cantidad: cant,
+      subtotal: Math.round((cant * Number(d.p_venta ?? 0) - Number(d.descuento ?? 0)) * 100) / 100, iva: Number(d.impuestos ?? 0) };
+  });
+}
+
 async function ventas(cuenta: { slug: string; tz_offset_min: number }, key: string, a: number, b: number) {
   let n = 0;
   for (let pagina = 1; ; pagina++) {
@@ -118,7 +130,12 @@ async function ventas(cuenta: { slug: string; tz_offset_min: number }, key: stri
       transaccion_dropshipping: x.transaccion_dropshipping ? Number(x.transaccion_dropshipping) : null,
       empresa_distribuidor: x.empresa_distribuidor ? Number(x.empresa_distribuidor) : null, distribuidor: x.nombre_empresa_distribuidor ?? null,
       cliente: x.nombre_cliente ?? null, ciudad: x.nombre_ciudad ?? null, provincia: x.nombre_provincia ?? null,
-      estado: x.estado ?? null, estado_dropshipping: x.estado_dropshipping ?? null, id_guia_transporte: x.id_guia_transporte ? Number(x.id_guia_transporte) : null, guia: x.guia ?? null, productos: productos(x), vigente: String(x.vigente) !== '0', actualizado_en: new Date().toISOString(),
+      estado: x.estado ?? null, estado_dropshipping: x.estado_dropshipping ?? null, id_guia_transporte: x.id_guia_transporte ? Number(x.id_guia_transporte) : null, guia: x.guia ?? null, productos: productos(x), detalles: detalles(x),
+      id_transaccion: x.id_transaccion ?? null, est_transaccion_dropshipping: x.est_transaccion_dropshipping ? Number(x.est_transaccion_dropshipping) : null,
+      empresa_relacion_despacho: x.empresa_relacion_despacho ? Number(x.empresa_relacion_despacho) : null,
+      sucursal_relacion_despacho: x.sucursal_relacion_despacho ? Number(x.sucursal_relacion_despacho) : null,
+      prefijo_relacion_despacho: x.prefijo_relacion_despacho ?? null, id_relacion_despacho: x.id_relacion_despacho ? Number(x.id_relacion_despacho) : null,
+      relacion_cargada: true, vigente: String(x.vigente) !== '0', actualizado_en: new Date().toISOString(),
     }));
     if (filas.length) await sb('prov_remisiones?on_conflict=cuenta,sucursal,id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates' }, body: JSON.stringify(filas) });
     n += filas.length;
