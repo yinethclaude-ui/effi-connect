@@ -6,8 +6,8 @@ import { FiltroPeriodo } from "@/components/filtro-periodo";
 import { hoyBogota } from "@/lib/filtros";
 import { dinero, entero, haceCuanto } from "@/lib/formato";
 import { CabeceraTablero, Delta, Ranking, SinCuenta, Tarjeta, type Luz } from "@/components/tableros";
-import { TablaScroll } from "@/components/ui";
 import type { DatosLogistica } from "@/components/listas-logistica";
+import { VistaLogistica, leerVista, type InformeDuplicados } from "@/components/vista-logistica";
 
 // 🧑‍💼 Tablero de gerencia. Arriba, siempre abiertas, las prioridades del día (lo que está en rojo o naranja, en una
 // línea cada una). Debajo, plegadas para no saturar: financiero, logística y comercial con sus indicadores de gestión.
@@ -23,9 +23,9 @@ const NIVEL: Record<string, Luz> = { bueno: "verde", alerta: "naranja", critico:
 const pctTxt = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? "—" : `${(v * 100).toFixed(1).replace(".", ",")} %`);
 const luzSi = (malo: boolean, regular = false): Luz => (malo ? "rojo" : regular ? "naranja" : "verde");
 
-function Seccion({ titulo, resumen, children }: { titulo: string; resumen?: ReactNode; children: ReactNode }) {
+function Seccion({ titulo, resumen, children, abierta }: { titulo: string; resumen?: ReactNode; children: ReactNode; abierta?: boolean }) {
   return (
-    <details className="card group overflow-hidden">
+    <details className="card group overflow-hidden" open={abierta}>
       <summary className="flex cursor-pointer list-none items-center gap-3 px-4 sm:px-5 py-3.5 select-none">
         <span className="font-display text-lg font-semibold">{titulo}</span>
         {resumen && <span className="text-xs text-muted truncate">{resumen}</span>}
@@ -43,14 +43,22 @@ export default async function TableroGerenciaPage({ searchParams }: PageProps<"/
   const { supabase, cuentas, cuenta } = await cuentasTablero("tablero_gerencia", sp.c);
   const hoy = hoyBogota();
   const per = leerPeriodo(sp, hoy);
-  const [{ ind: i, error: errorEffi }, { data: log }, { data: logPer }, { data: com }] = cuenta
+  // Logística: el mismo tablero de la persona de logística, en modo consulta (sin Excel ni decisiones).
+  const orden = sp.o === "desc" ? "desc" : "asc";
+  const vista = leerVista(sp.v);
+  const verLogistica = typeof sp.v === "string";
+  const dd = typeof sp.dd === "string" && sp.dd ? sp.dd : undefined;
+  const conservar: Record<string, string> = { ...(cuenta ? { c: cuenta } : {}), ...(per.id === "rango" ? { d: per.desde, h: per.hasta } : { p: per.id }) };
+  const irA = (v: string) => `/tablero/gerencia?${new URLSearchParams({ ...conservar, v })}#listas`;
+  const [{ ind: i, error: errorEffi }, { data: log }, { data: logPer }, { data: com }, { data: inf }] = cuenta
     ? await Promise.all([
       indicadoresPeriodo(supabase, cuenta, per),
       supabase.rpc("tablero_logistica", { p_cuenta: cuenta }),
-      supabase.rpc("tablero_logistica", { p_cuenta: cuenta, p_desde: per.desde, p_hasta: per.hasta }),
+      supabase.rpc("tablero_logistica", { p_cuenta: cuenta, p_desde: per.desde, p_hasta: per.hasta, p_orden: orden }),
       supabase.rpc("tablero_comercial", { p_cuenta: cuenta, p_desde: per.desde, p_hasta: per.hasta }),
+      vista === "informe" ? supabase.rpc("logistica_informe_duplicados", { p_cuenta: cuenta, p_desde: per.desde, p_hasta: per.hasta }) : Promise.resolve({ data: null }),
     ])
-    : [{ ind: {} }, { data: null }, { data: null }, { data: null }];
+    : [{ ind: {} }, { data: null }, { data: null }, { data: null }, { data: null }];
   const l = log as DatosLogistica | null; // de hoy: rezagadas, sueltas, duplicados, sin movimiento
   const lp = logPer as DatosLogistica | null; // del periodo: guías por transportadora
   const { en: enPeriodo, del: delPer } = textosPeriodo(per);
@@ -79,23 +87,17 @@ export default async function TableroGerenciaPage({ searchParams }: PageProps<"/
   const t30 = lp?.transportadoras ?? [];
   const tot = t30.reduce((a, t) => ({ g: a.g + num(t.guias), e: a.e + num(t.entregadas), d: a.d + num(t.devoluciones), f: a.f + num(t.flete) }), { g: 0, e: 0, d: 0, f: 0 });
   const efectividad = tot.e + tot.d ? tot.e / (tot.e + tot.d) : null;
-  const pctDevol = tot.e + tot.d ? tot.d / (tot.e + tot.d) : null;
-  const diasEntrega = (() => {
-    const xs = t30.filter((t) => t.dias_entrega != null && num(t.entregadas) > 0);
-    const n = xs.reduce((a, t) => a + num(t.entregadas), 0);
-    return n ? xs.reduce((a, t) => a + num(t.dias_entrega) * num(t.entregadas), 0) / n : null;
-  })();
   const top3 = c?.remisiones_cargadas && c.total ? c.dropshippers.filter((d) => d.nombre !== "Venta directa").slice(0, 3).reduce((a, d) => a + num(d.total), 0) / c.total : null;
 
   // ── Prioridades: solo lo que está mal, lo más grave primero ──
   const pr: Prioridad[] = [];
   for (const a of alertas) pr.push({ luz: NIVEL[a.nivel] === "rojo" ? "rojo" : "naranja", texto: `${a.titulo}: ${entero(a.cantidad)}`, href: a.enlace ? `https://effi.com.co/${a.enlace}` : undefined });
-  if (l && l.n_rezagadas > 0) pr.push({ luz: l.n_rezagadas >= 20 ? "rojo" : "naranja", texto: `${entero(l.n_rezagadas)} guías rezagadas sin relación de despacho`, href: "/tablero/logistica?p=todo&v=rezagadas#listas" });
-  if (l && l.n_sin_escaneo > 0) pr.push({ luz: l.n_sin_escaneo >= 20 ? "rojo" : "naranja", texto: `${entero(l.n_sin_escaneo)} guías despachadas sin escaneo de la transportadora`, href: "/tablero/logistica?p=todo&v=sin_escaneo#listas" });
-  if (l && l.remisiones_cargadas && l.n_sueltas > 0) pr.push({ luz: l.n_sueltas >= 20 ? "rojo" : "naranja", texto: `${entero(l.n_sueltas)} remisiones para anular (sin guía vigente)`, href: "/tablero/logistica?p=todo&v=anular#listas" });
-  if (l && l.remisiones_cargadas && l.n_revisar > 0) pr.push({ luz: "naranja", texto: `${entero(l.n_revisar)} remisiones por revisar antes de anular`, href: "/tablero/logistica?p=todo&v=revisar#listas" });
-  if (l && l.n_duplicados > 0) pr.push({ luz: "naranja", texto: `${entero(l.n_duplicados)} posibles ventas duplicadas por revisar`, href: "/tablero/logistica?p=todo&v=duplicados#listas" });
-  if (l && l.n_quietas > 0) pr.push({ luz: l.n_quietas >= 30 ? "rojo" : "naranja", texto: `${entero(l.n_quietas)} guías en camino sin movimiento hace más de 5 días`, href: "/tablero/logistica?p=todo&v=quietas#listas" });
+  if (l && l.n_rezagadas > 0) pr.push({ luz: l.n_rezagadas >= 20 ? "rojo" : "naranja", texto: `${entero(l.n_rezagadas)} guías rezagadas sin relación de despacho`, href: irA("rezagadas") });
+  if (l && l.n_sin_escaneo > 0) pr.push({ luz: l.n_sin_escaneo >= 20 ? "rojo" : "naranja", texto: `${entero(l.n_sin_escaneo)} guías despachadas sin escaneo de la transportadora`, href: irA("sin_escaneo") });
+  if (l && l.remisiones_cargadas && l.n_sueltas > 0) pr.push({ luz: l.n_sueltas >= 20 ? "rojo" : "naranja", texto: `${entero(l.n_sueltas)} remisiones para anular (sin guía vigente)`, href: irA("anular") });
+  if (l && l.remisiones_cargadas && l.n_revisar > 0) pr.push({ luz: "naranja", texto: `${entero(l.n_revisar)} remisiones por revisar antes de anular`, href: irA("revisar") });
+  if (l && l.n_duplicados > 0) pr.push({ luz: "naranja", texto: `${entero(l.n_duplicados)} posibles ventas duplicadas por revisar`, href: irA("duplicados") });
+  if (l && l.n_quietas > 0) pr.push({ luz: l.n_quietas >= 30 ? "rojo" : "naranja", texto: `${entero(l.n_quietas)} guías en camino sin movimiento hace más de 5 días`, href: irA("quietas") });
   if (cajaNegativa) pr.push({ luz: "rojo", texto: `Saldo negativo en ${num(te.saldo_cajas) < 0 ? "cajas" : "bancos"}: ${$(num(te.saldo_cajas) < 0 ? te.saldo_cajas : te.saldo_bancos)}`, detalle: "Suele ser un pago registrado sin su ingreso" });
   if (pctVencido != null && pctVencido >= 0.4) pr.push({ luz: "rojo", texto: `Cartera vencida: ${$(car.cxc_vencida)} (${pctTxt(pctVencido)} de lo que nos deben)` });
   if (efectividad != null && efectividad < 0.7) pr.push({ luz: efectividad < 0.6 ? "rojo" : "naranja", texto: `Efectividad de entrega en ${pctTxt(efectividad)} (meta 70 %)` });
@@ -153,36 +155,11 @@ export default async function TableroGerenciaPage({ searchParams }: PageProps<"/
             <p className="text-xs text-muted">Contabilidad: Effi no lleva un registro de asientos pendientes. Para saber si el mes está cerrado, revisa con la contadora el Balance de prueba en Effi.</p>
           </Seccion>
 
-          <Seccion titulo="🚚 Logística" resumen={l ? `${entero(tot.g)} guías ${delPer} · efectividad ${pctTxt(efectividad)} · ${entero(l.n_rezagadas)} rezagadas` : undefined}>
-            {l && (
-              <>
-                <Grilla>
-                  <Tarjeta titulo={`Guías ${delPer}`} valor={entero(tot.g)} luz="gris" nota={`${entero(tot.e)} entregadas · ${entero(tot.d)} devueltas`} />
-                  <Tarjeta titulo="Efectividad de entrega" valor={pctTxt(efectividad)} luz={efectividad == null ? "gris" : luzSi(efectividad < 0.6, efectividad < 0.7)} nota="Entregadas / (entregadas + devueltas)" />
-                  <Tarjeta titulo="Devoluciones" valor={pctTxt(pctDevol)} luz={pctDevol == null ? "gris" : luzSi(pctDevol > 0.25, pctDevol > 0.15)} nota="De las guías ya cerradas" />
-                  <Tarjeta titulo="Días de entrega" valor={diasEntrega != null ? `${diasEntrega.toFixed(1).replace(".", ",")} días` : "—"} luz={diasEntrega == null ? "gris" : luzSi(diasEntrega > 6, diasEntrega > 4)} nota="Promedio desde que se crea la guía" />
-                  <Tarjeta titulo="Flete por guía" valor={tot.g ? $(tot.f / tot.g) : "—"} luz="gris" nota={`Total ${$(tot.f)} ${enPeriodo}`} />
-                  <Tarjeta titulo="Rezagadas (hoy)" valor={entero(l.n_rezagadas)} luz={luzSi(l.n_rezagadas >= 20, l.n_rezagadas > 0)} nota={`Sin relación de despacho · ${entero(l.n_sin_escaneo)} despachadas sin escaneo`} href="/tablero/logistica?p=todo&v=rezagadas#listas" />
-                  <Tarjeta titulo="Para anular (hoy)" valor={l.remisiones_cargadas ? entero(l.n_sueltas) : "—"} luz={l.remisiones_cargadas ? luzSi(l.n_sueltas >= 20, l.n_sueltas > 0) : "gris"} nota={l.remisiones_cargadas ? `${entero(l.n_espera)} en espera · ${entero(l.n_revisar)} por revisar` : "Remisiones aún sin cargar"} href="/tablero/logistica?p=todo&v=anular#listas" />
-                  <Tarjeta titulo="Sin movimiento (hoy)" valor={entero(l.n_quietas)} luz={luzSi(l.n_quietas >= 30, l.n_quietas > 0)} nota={`${entero(l.n_novedad)} con novedad`} href="/tablero/logistica?p=todo&v=quietas#listas" />
-                  <Tarjeta titulo="Posibles duplicados" valor={entero(l.n_duplicados)} luz={luzSi(l.n_duplicados >= 5, l.n_duplicados > 0)} nota={l.duplicados_confirmados.length ? `Confirmados: ${l.duplicados_confirmados.map((x) => `${x.dropshipper} ${x.n}`).join(" · ")}` : "Ningún duplicado confirmado"} href="/tablero/logistica?p=todo&v=duplicados#listas" />
-                </Grilla>
-                {t30.length > 0 && (
-                  <TablaScroll>
-                    <thead><tr><th className="text-left">Transportadora</th><th className="text-right">Guías</th><th className="text-right">Efectividad</th><th className="text-right">Días entrega</th><th className="text-right">Flete por guía</th></tr></thead>
-                    <tbody>
-                      {t30.map((t) => (
-                        <tr key={t.transportadora}>
-                          <td>{t.transportadora}</td><td className="text-right num">{entero(t.guias)}</td><td className="text-right num">{pctTxt(t.efectividad)}</td>
-                          <td className="text-right num">{t.dias_entrega != null ? num(t.dias_entrega).toFixed(1).replace(".", ",") : "—"}</td>
-                          <td className="text-right num">{num(t.guias) ? $(num(t.flete) / num(t.guias)) : "—"}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </TablaScroll>
-                )}
-              </>
-            )}
+          <Seccion titulo="🚚 Logística" abierta={verLogistica} resumen={l ? `${entero(tot.g)} guías ${delPer} · efectividad ${pctTxt(efectividad)} · ${entero(l.n_rezagadas)} rezagadas` : undefined}>
+            {lp ? (
+              <VistaLogistica d={lp} informe={inf as InformeDuplicados | null} cuenta={cuenta} modo="consulta" ruta="/tablero/gerencia"
+                conservar={conservar} vista={vista} orden={orden} rezago={1} quieta={5} dd={dd} textoPeriodo={enPeriodo} />
+            ) : <p className="text-sm text-muted">No se pudo cargar la logística.</p>}
           </Seccion>
 
           <Seccion titulo="📊 Comercial" resumen={i.ventas ? `${entero(v.documentos)} ventas · ticket ${$(v.ticket_promedio)}${top3 != null ? ` · top 3 dropshippers ${pctTxt(top3)}` : ""}` : undefined}>

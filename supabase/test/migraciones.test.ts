@@ -1145,6 +1145,14 @@ describe('migraciones de Supabase', () => {
       expect((t.guias_por_anular as { guia: string; nota: string }[]).map((g) => [g.guia, g.nota])).toEqual([['G7', 'Confirmado por WhatsApp con Drop C']]);
       expect((t.sueltas as { remision: string; situacion: string }[]).find((r) => r.remision === 'PPAL-300')!.situacion).toBe('Duplicado confirmado');
       expect(t.duplicados_confirmados).toEqual([{ dropshipper: 'Drop C', n: 1 }]);
+      expect((t.rezagadas as { guia: string }[]).map((g) => g.guia)).not.toContain('G7');
+      expect((t.rezagadas as { guia: string }[]).map((g) => g.guia)).toContain('G6');
+      const inf = await como(cm, async () => (await db.query<{ i: Record<string, any> }>("select public.logistica_informe_duplicados('T_LOG2') as i")).rows[0]!.i);
+      expect(inf.n_duplicados).toBe(1);
+      expect(inf.por_dropshipper).toEqual([{ dropshipper: 'Drop C', duplicados: 1, ya_anuladas: 0, ventas_distintas: 0 }]);
+      expect((inf.detalle as { guia: string; resultado: string; usuario: string }[]).map((x) => [x.guia, x.resultado, x.usuario])).toEqual([['G6', 'se despacha', 'Logi Dos'], ['G7', 'por anular', 'Logi Dos']]);
+      const ayer = await como(lg, async () => (await db.query<{ i: Record<string, any> }>("select public.logistica_informe_duplicados('T_LOG2', '2020-01-01', '2020-01-02') as i")).rows[0]!.i);
+      expect(ayer.n_duplicados).toBe(0);
       const quien = await db.query<{ usuario: string }>("select usuario from public.logistica_duplicados where cuenta = 'T_LOG2'");
       expect(quien.rows[0]!.usuario).toBe('Logi Dos');
       await db.exec(`insert into public.effi_guias (cuenta, empresa, sucursal, id, guia, fecha_trans, est_guia_efficommerce, telefonos_destinatario, contenido, nombre_empresa_distribuidor, vigente)
