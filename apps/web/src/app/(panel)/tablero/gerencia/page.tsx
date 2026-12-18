@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
-import Link from "next/link";
 import { exigirModulo } from "@/lib/supabase/server";
 import { cambio, cuentasTablero, indicadoresPeriodo, num } from "@/lib/tableros";
-import { PERIODOS, leerPeriodo, textoRango } from "@/lib/periodo-tablero";
+import { PRECALCULADOS, leerPeriodo, textoRango, textosPeriodo } from "@/lib/periodo-tablero";
+import { FiltroPeriodo } from "@/components/filtro-periodo";
 import { hoyBogota } from "@/lib/filtros";
 import { dinero, entero, haceCuanto } from "@/lib/formato";
 import { CabeceraTablero, Delta, Ranking, SinCuenta, Tarjeta, type Luz } from "@/components/tableros";
@@ -13,7 +13,7 @@ import type { DatosLogistica } from "@/components/listas-logistica";
 // línea cada una). Debajo, plegadas para no saturar: financiero, logística y comercial con sus indicadores de gestión.
 // Fuentes: guías del panel (tablero_logistica, al minuto), remisiones (tablero_comercial) e indicadores de Effi
 // (tablero_indicadores, cada 30 min; un rango personalizado se trae de Effi al pedirlo).
-// Periodo: hoy, ayer, 7 días, este mes, mes anterior o fechas a elección (?d=&h=). Ventas, gastos, compras, guías y
+// Periodo: hoy, ayer, esta semana (por defecto), 7 días, este mes, mes anterior o fechas a elección (?d=&h=). Ventas, gastos, compras, guías y
 // remisiones siguen el periodo; cartera, bancos, inventario, nómina y las prioridades de despacho son siempre de hoy.
 type Alerta = { clave: string; titulo: string; cantidad: number; valor: number | null; nivel: string; enlace?: string };
 type Comercial = { remisiones_cargadas: boolean; n: number; total: number; n_dropshipping: number; total_dropshipping: number; dropshippers: { nombre: string; remisiones: number; total: number }[] };
@@ -53,9 +53,7 @@ export default async function TableroGerenciaPage({ searchParams }: PageProps<"/
     : [{ ind: {} }, { data: null }, { data: null }, { data: null }];
   const l = log as DatosLogistica | null; // de hoy: rezagadas, sueltas, duplicados, sin movimiento
   const lp = logPer as DatosLogistica | null; // del periodo: guías por transportadora
-  const enPeriodo = per.id === "hoy" || per.id === "ayer" ? per.label.toLowerCase() : per.id === "mes" ? "este mes" : per.id === "mes_ant" ? "el mes anterior" : per.id === "7d" ? "los últimos 7 días" : `del ${textoRango(per.desde, per.hasta)}`;
-  const delPer = per.id === "hoy" || per.id === "ayer" ? `de ${per.label.toLowerCase()}` : per.id === "mes" ? "del mes" : per.id === "mes_ant" ? "del mes anterior" : per.id === "7d" ? "de 7 días" : "del periodo";
-  const qs = (extra: Record<string, string>) => `/tablero/gerencia?${new URLSearchParams({ ...(cuenta ? { c: cuenta } : {}), ...extra })}`;
+  const { en: enPeriodo, del: delPer } = textosPeriodo(per);
   const c = com as Comercial | null;
   const $ = (x: unknown) => (cuenta ? dinero(x, cuenta) : String(x));
   const v = i.ventas?.kpis ?? {}, va = i.ventas?.kpis_anterior ?? {};
@@ -111,24 +109,8 @@ export default async function TableroGerenciaPage({ searchParams }: PageProps<"/
   return (
     <div className="space-y-4">
       <CabeceraTablero titulo="🧑‍💼 Tablero de gerencia" ruta="/tablero/gerencia" cuentas={cuentas} cuenta={cuenta}
-        detalle={<>Viendo <b className="text-text">{per.label}</b>{per.id !== "rango" ? ` (${textoRango(per.desde, per.hasta)})` : ""}. Guías al minuto; cifras de Effi {per.id === "rango" ? "traídas al pedir el rango" : "cada 30 min"}{actualizado ? ` (última ${haceCuanto(actualizado)})` : ""}. Toca una sección para abrirla.</>}
-        extra={
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            <div className="inline-flex flex-wrap rounded-xl border border-line bg-tint/[0.02] p-0.5 text-xs">
-              {PERIODOS.map((p) => (
-                <Link key={p.id} href={qs({ p: p.id })} className={`rounded-lg px-3 py-1 font-semibold transition-colors ${p.id === per.id ? "bg-blue/25 text-text" : "text-muted hover:text-text"}`}>{p.label}</Link>
-              ))}
-            </div>
-            <form method="get" action="/tablero/gerencia" className={`inline-flex flex-wrap items-center gap-1.5 rounded-xl border p-0.5 pl-2 text-xs ${per.id === "rango" ? "border-blue/50 bg-blue/10" : "border-line"}`}>
-              {cuenta && <input type="hidden" name="c" value={cuenta} />}
-              <span className="text-muted">Personalizado</span>
-              <input type="date" name="d" required defaultValue={per.desde} max={hoy} aria-label="Desde" className="rounded-lg border border-line bg-transparent px-1.5 py-1 text-text" />
-              <span className="text-muted">a</span>
-              <input type="date" name="h" required defaultValue={per.hasta} max={hoy} aria-label="Hasta" className="rounded-lg border border-line bg-transparent px-1.5 py-1 text-text" />
-              <button className="rounded-lg bg-blue/25 px-3 py-1 font-semibold text-text hover:bg-blue/35">Ver</button>
-            </form>
-          </div>
-        } />
+        detalle={<>Viendo <b className="text-text">{per.label}</b>{per.id !== "rango" ? ` (${textoRango(per.desde, per.hasta)})` : ""}. Guías al minuto; cifras de Effi {PRECALCULADOS.includes(per.id) ? "cada 30 min" : "traídas al pedir las fechas"}{actualizado ? ` (última ${haceCuanto(actualizado)})` : ""}. Toca una sección para abrirla.</>}
+        extra={<FiltroPeriodo ruta="/tablero/gerencia" id={per.id} desde={per.desde} hasta={per.hasta} hoy={hoy} conservar={cuenta ? { c: cuenta } : {}} />} />
       {cuenta && errorEffi && (
         <div className="card border-l-4 border-l-amber p-3 text-xs text-muted">No se pudieron traer de Effi las ventas, compras y clientes de estas fechas ({errorEffi}). Las guías y remisiones sí están al día; vuelve a intentar en un momento.</div>
       )}

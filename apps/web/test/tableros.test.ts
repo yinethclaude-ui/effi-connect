@@ -20,8 +20,9 @@ describe('tableros por rol: pantalla de inicio', () => {
 
 describe('tableros: periodo de gerencia', () => {
   const hoy = '2026-12-17';
-  it('sin nada es este mes; los atajos dan sus fechas', () => {
-    expect(leerPeriodo({}, hoy)).toEqual({ id: 'mes', desde: '2026-12-01', hasta: hoy, label: 'Este mes' });
+  it('sin nada es esta semana; los atajos dan sus fechas', () => {
+    expect(leerPeriodo({}, hoy)).toMatchObject({ id: 'semana', label: 'Esta semana', hasta: hoy });
+    expect(leerPeriodo({ p: 'mes' }, hoy)).toEqual({ id: 'mes', desde: '2026-12-01', hasta: hoy, label: 'Este mes' });
     expect(leerPeriodo({ p: '7d' }, hoy)).toMatchObject({ id: '7d', desde: '2026-12-11', hasta: hoy });
     expect(leerPeriodo({ p: 'mes_ant' }, hoy)).toMatchObject({ desde: '2026-11-01', hasta: '2026-11-30' });
   });
@@ -41,9 +42,8 @@ describe('tableros: periodo de logística', () => {
     expect(periodoLogistica({}, '2026-12-20')).toMatchObject({ desde: '2026-12-14', hasta: '2026-12-20' });
   });
   it('los demás atajos, todo sin fechas y fechas a elección', () => {
-    expect(periodoLogistica({ p: 'semana_ant' }, '2026-12-18')).toMatchObject({ desde: '2026-12-07', hasta: '2026-12-13' });
     expect(periodoLogistica({ p: 'ayer' }, '2026-12-18')).toMatchObject({ desde: '2026-12-17', hasta: '2026-12-17' });
     expect(periodoLogistica({ p: 'todo' }, '2026-12-18')).toMatchObject({ desde: null, hasta: null });
-    expect(periodoLogistica({ d: '2026-12-01', h: '2026-12-05', p: 'hoy' }, '2026-12-18')).toMatchObject({ id: 'rango', desde: '2026-12-01', hasta: '2026-12-05' });
+    expect(periodoLogistica({ d: '2026-12-01', h: '2026-12-05', p: 'todo' }, '2026-12-18')).toMatchObject({ id: 'rango', desde: '2026-12-01', hasta: '2026-12-05' });
   });
 });

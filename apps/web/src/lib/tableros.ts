@@ -1,3 +1,4 @@
+import { PRECALCULADOS } from "./periodo-tablero";
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { ordenCuenta } from "@/lib/paises";
@@ -32,7 +33,7 @@ export const cambio = (act?: number | null, ant?: number | null) => (act == null
 export async function indicadoresPeriodo(
   supabase: Awaited<ReturnType<typeof createClient>>, cuenta: string, p: { id: string; desde: string; hasta: string },
 ): Promise<{ ind: Indicadores; error?: string }> {
-  if (p.id !== "rango") {
+  if (PRECALCULADOS.includes(p.id)) {
     const { data } = await supabase.rpc("tablero_indicadores", { p_cuenta: cuenta, p_periodo: p.id });
     return { ind: (data ?? {}) as Indicadores };
   }

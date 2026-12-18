@@ -1,7 +1,8 @@
 import { exigirModulo } from "@/lib/supabase/server";
 import { cuentasTablero } from "@/lib/tableros";
 import { hoyBogota } from "@/lib/filtros";
-import { periodoLogistica, PERIODOS_LOGISTICA } from "@/lib/periodo-tablero";
+import { periodoLogistica, textosPeriodo } from "@/lib/periodo-tablero";
+import { FiltroPeriodo } from "@/components/filtro-periodo";
 import { entero, fechaHora, haceCuanto, pct } from "@/lib/formato";
 import { semaforoEfectividad } from "@/lib/paises";
 import { CabeceraTablero, SinCuenta, Tarjeta, type Luz } from "@/components/tableros";
@@ -28,8 +29,10 @@ export default async function TableroLogisticaPage({ searchParams }: PageProps<"
   const quieta = Math.max(2, Math.min(30, Number(sp.q) || 5));
   // Periodo (fecha de creación de la guía o remisión): por defecto esta semana, de lunes a hoy. "Todo" = sin filtro
   // (guías de los últimos 150 días y todas las remisiones).
-  const per = periodoLogistica(sp, hoyBogota());
+  const hoy = hoyBogota();
+  const per = periodoLogistica(sp, hoy);
   const { desde, hasta } = per;
+  const perTxt = textosPeriodo(per).en;
   const orden = sp.o === "desc" ? "desc" : "asc";
   const { data, error } = cuenta
     ? await supabase.rpc("tablero_logistica", { p_cuenta: cuenta, p_dias_rezago: rezago, p_dias_quieta: quieta, p_desde: desde, p_hasta: hasta, p_orden: orden })
@@ -38,9 +41,8 @@ export default async function TableroLogisticaPage({ searchParams }: PageProps<"
   const v0 = sp.v === "sueltas" ? "anular" : sp.v;
   const vista = VISTAS.find((v) => v.id === v0)?.id ?? "rezagadas";
   const base = { ...(cuenta ? { c: cuenta } : {}), r: String(rezago), q: String(quieta), o: orden };
-  const conPeriodo: Record<string, string> = per.id === "rango" ? { ...(desde ? { d: desde } : {}), ...(hasta ? { h: hasta } : {}) } : { p: per.id };
+  const conPeriodo: Record<string, string> = per.id === "rango" ? { d: desde!, h: hasta! } : { p: per.id };
   const href = (v: string) => `/tablero/logistica?${new URLSearchParams({ ...base, v, ...conPeriodo })}#listas`;
-  const hrefPer = (p: string) => `/tablero/logistica?${new URLSearchParams({ ...base, v: vista, p })}`;
   const sufijo = `${cuenta}-${d?.hoy ?? ""}`;
   const rem = d?.remisiones_cargadas ?? false;
   const remTxt = (n: number) => (rem ? entero(n) : "—");
@@ -55,18 +57,7 @@ export default async function TableroLogisticaPage({ searchParams }: PageProps<"
     <div className="space-y-4">
       <CabeceraTablero titulo="🚦 Tablero de logística" ruta="/tablero/logistica" cuentas={cuentas} cuenta={cuenta}
         detalle={`Estado actual en Effi. Las guías anuladas no cuentan. Rezagada = generada hace más de ${rezago} día(s) y sin relación de despacho; sin movimiento = más de ${quieta} días sin cambio de estado.`}
-        extra={
-          <div className="ml-auto flex flex-wrap items-center gap-2 text-xs">
-            <span className="text-muted">Ver lo creado:</span>
-            <div className="inline-flex flex-wrap rounded-xl border border-line bg-tint/[0.02] p-0.5">
-              {PERIODOS_LOGISTICA.map((p) => (
-                <a key={p.id} href={hrefPer(p.id)} aria-current={p.id === per.id ? "page" : undefined}
-                  className={`rounded-lg px-3 py-1 font-semibold transition-colors ${p.id === per.id ? "bg-blue/25 text-text" : "text-muted hover:text-text"}`}>{p.label}</a>
-              ))}
-              {per.id === "rango" && <span className="rounded-lg bg-blue/25 px-3 py-1 font-semibold text-text">{per.label}</span>}
-            </div>
-          </div>
-        } />
+        extra={<FiltroPeriodo ruta="/tablero/logistica" id={per.id} desde={desde} hasta={hasta} hoy={hoy} conservar={{ ...base, v: vista }} />} />
       {!cuenta ? <SinCuenta /> : error || !d ? (
         <div className="card p-6 text-sm text-red">No se pudo cargar el tablero{error ? `: ${error.message}` : ""}.</div>
       ) : (
@@ -82,7 +73,8 @@ export default async function TableroLogisticaPage({ searchParams }: PageProps<"
             {!d.sync.remisiones_completas && rem && <span className="block mt-1 text-amber font-semibold">⚠️ Las remisiones todavía no traen la relación de despacho ni el detalle de productos. Falta desplegar la función “proveeduria” en Supabase; hasta entonces “para anular” puede incluir remisiones que ya están en una relación.</span>}
           </div>
 
-          <p className="-mb-1 text-xs text-muted">Avisos de <b className="text-text">{per.texto}</b>{per.id === "semana" ? " (de lunes a hoy)" : ""}, por fecha de creación. Cámbialo arriba en “Ver lo creado”.</p>
+          <p className="-mb-1 text-xs text-muted">Avisos de lo creado <b className="text-text">{perTxt}</b>{per.id === "semana" ? " (de lunes a hoy)" : ""}{d.filtrado ? ` (${d.desde} al ${d.hasta})` : ": guías de los últimos 150 días y todas las remisiones"}. Cámbialo arriba con el filtro de fechas.
+            {per.id !== "semana" && <> <a href={`/tablero/logistica?${new URLSearchParams({ ...base, v: vista, p: "semana" })}`} className="underline hover:text-text">Volver a esta semana</a></>}</p>
           <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
             <Tarjeta titulo="1 · Guías rezagadas" valor={entero(d.n_rezagadas)} luz={luz(d.n_rezagadas, 1, 10)} nota="Generadas, vigentes y sin relación de despacho: generar relación o despachar" href={href("rezagadas")} />
             <Tarjeta titulo="2 · Despachadas sin escaneo" valor={entero(d.n_sin_escaneo)} luz={luz(d.n_sin_escaneo, 1, 10)} nota="Ya en relación de despacho pero la transportadora no las ha escaneado" href={href("sin_escaneo")} />
@@ -96,7 +88,7 @@ export default async function TableroLogisticaPage({ searchParams }: PageProps<"
 
           {rem && (
             <div className={`rounded-xl border px-3 py-2 text-xs ${d.cuadre.cuadra ? "border-line" : "border-red/60 bg-red/[0.05]"}`}>
-              <b className="font-semibold">Cuadre de remisiones de dropshipping vigentes{d.filtrado ? ` (${per.texto})` : ""}: </b>
+              <b className="font-semibold">Cuadre de remisiones de dropshipping vigentes{d.filtrado ? ` (${perTxt})` : ""}: </b>
               <span className="num">{entero(d.cuadre.total)} = {entero(d.cuadre.con_guia)} con guía vigente + {entero(d.cuadre.en_relacion)} en relación de despacho + {entero(d.cuadre.anular)} para anular + {entero(d.cuadre.espera)} en espera + {entero(d.cuadre.revisar)} revisar</span>
               {d.cuadre.cuadra ? <span className="text-green font-semibold"> ✓ cuadra</span> : <span className="text-red font-semibold"> ✗ no cuadra: avisar a soporte</span>}
             </div>
@@ -104,15 +96,7 @@ export default async function TableroLogisticaPage({ searchParams }: PageProps<"
 
           <section id="listas" className="card p-4 sm:p-5 min-w-0">
             <form method="get" action="/tablero/logistica#listas" className="mb-4 flex flex-wrap items-end gap-3 text-xs">
-              {cuenta && <input type="hidden" name="c" value={cuenta} />}
-              <input type="hidden" name="v" value={vista} /><input type="hidden" name="r" value={rezago} /><input type="hidden" name="q" value={quieta} />
-              {per.id !== "rango" && <input type="hidden" name="p" value={per.id} />}
-              <label className="flex flex-col gap-1 text-muted">Creadas desde
-                <input type="date" name="d" defaultValue={desde ?? ""} max={d.hoy} className="rounded-lg border border-line bg-transparent px-2 py-1.5 text-text" />
-              </label>
-              <label className="flex flex-col gap-1 text-muted">Hasta
-                <input type="date" name="h" defaultValue={hasta ?? ""} max={d.hoy} className="rounded-lg border border-line bg-transparent px-2 py-1.5 text-text" />
-              </label>
+              {Object.entries({ ...base, v: vista, ...conPeriodo }).filter(([k]) => k !== "o").map(([k, val]) => <input key={k} type="hidden" name={k} value={val} />)}
               <label className="flex flex-col gap-1 text-muted">Orden por fecha de creación
                 <select name="o" defaultValue={orden} className="rounded-lg border border-line bg-transparent px-2 py-1.5 text-text">
                   <option value="asc">Más antiguas primero</option>
@@ -120,8 +104,6 @@ export default async function TableroLogisticaPage({ searchParams }: PageProps<"
                 </select>
               </label>
               <button type="submit" className="rounded-full bg-blue px-4 py-1.5 font-semibold text-white">Aplicar</button>
-              {per.id !== "semana" && <a href={`${hrefPer("semana")}#listas`} className="text-muted hover:text-text underline">Volver a esta semana</a>}
-              <span className="text-muted ml-auto">{d.filtrado ? `Mostrando lo creado del ${d.desde} al ${d.hasta}` : "Todo: guías de los últimos 150 días y todas las remisiones"}</span>
             </form>
             <nav className="flex gap-2 overflow-x-auto mb-4" aria-label="Listas">
               {VISTAS.map((v) => (
@@ -157,7 +139,7 @@ export default async function TableroLogisticaPage({ searchParams }: PageProps<"
             </TablaScroll>
           </Panel>
 
-          <Panel titulo="Entregas por transportadora" detalle={`Guías creadas ${d.filtrado ? per.texto : "en los últimos 30 días"}. Efectividad = entregadas / (entregadas + devueltas)`}>
+          <Panel titulo="Entregas por transportadora" detalle={`Guías creadas ${d.filtrado ? perTxt : "en los últimos 30 días"}. Efectividad = entregadas / (entregadas + devueltas)`}>
             {d.transportadoras.length ? (
               <TablaScroll>
                 <thead><tr><th className="text-left">Transportadora</th><th className="text-right">Guías</th><th className="text-right">Entregadas</th><th className="text-right">Devueltas</th><th className="text-right">Abiertas</th><th className="text-right">Efectividad</th></tr></thead>
@@ -171,7 +153,7 @@ export default async function TableroLogisticaPage({ searchParams }: PageProps<"
                   ))}
                 </tbody>
               </TablaScroll>
-            ) : <Vacio>Sin guías {d.filtrado ? per.texto : "en los últimos 30 días"}.</Vacio>}
+            ) : <Vacio>Sin guías {d.filtrado ? perTxt : "en los últimos 30 días"}.</Vacio>}
           </Panel>
         </>
       )}
