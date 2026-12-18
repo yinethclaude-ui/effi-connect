@@ -101,6 +101,13 @@ async function effiGet(key: string, path: string, params: Record<string, string 
   }
 }
 
+// Artículos de la remisión con el nombre del inventario de la empresa: "1 × Conjunto Monaco Talla S · 2 × Gorra".
+function productos(x: Record<string, unknown>) {
+  const det = (x.lista_detalles ?? x.detalles) as { descripcion?: string; cantidad?: string | number }[] | undefined;
+  if (!Array.isArray(det) || !det.length) return null;
+  return det.map((d) => `${Number(d.cantidad ?? 1).toLocaleString('es-CO', { maximumFractionDigits: 3 })} × ${String(d.descripcion ?? '').trim()}`).join(' · ').slice(0, 1000);
+}
+
 async function ventas(cuenta: { slug: string; tz_offset_min: number }, key: string, a: number, b: number) {
   let n = 0;
   for (let pagina = 1; ; pagina++) {
@@ -111,7 +118,7 @@ async function ventas(cuenta: { slug: string; tz_offset_min: number }, key: stri
       transaccion_dropshipping: x.transaccion_dropshipping ? Number(x.transaccion_dropshipping) : null,
       empresa_distribuidor: x.empresa_distribuidor ? Number(x.empresa_distribuidor) : null, distribuidor: x.nombre_empresa_distribuidor ?? null,
       cliente: x.nombre_cliente ?? null, ciudad: x.nombre_ciudad ?? null, provincia: x.nombre_provincia ?? null,
-      estado: x.estado ?? null, estado_dropshipping: x.estado_dropshipping ?? null, id_guia_transporte: x.id_guia_transporte ? Number(x.id_guia_transporte) : null, guia: x.guia ?? null, vigente: String(x.vigente) !== '0', actualizado_en: new Date().toISOString(),
+      estado: x.estado ?? null, estado_dropshipping: x.estado_dropshipping ?? null, id_guia_transporte: x.id_guia_transporte ? Number(x.id_guia_transporte) : null, guia: x.guia ?? null, productos: productos(x), vigente: String(x.vigente) !== '0', actualizado_en: new Date().toISOString(),
     }));
     if (filas.length) await sb('prov_remisiones?on_conflict=cuenta,sucursal,id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates' }, body: JSON.stringify(filas) });
     n += filas.length;

@@ -1000,6 +1000,19 @@ describe('migraciones de Supabase', () => {
       expect([Number(g.total), g.estados.ENTREGADO]).toEqual([4, 1]);
     });
 
+    it('las guías muestran el producto con el nombre del inventario (de la remisión de la empresa)', async () => {
+      await db.exec(`
+        update public.effi_guias set transaccion_dropshipping = 77 where cuenta = 'T_TAB_CO' and id in (3, 4);
+        insert into public.prov_remisiones (cuenta, sucursal, id, fecha_trans, total, distribuidor, vigente, transaccion_dropshipping, id_guia_transporte, productos)
+          values ('T_TAB_CO', 1, 503, now() - interval '2 hours', 500, 'Drop Dos', true, 77, 3, '2 × Crema Aloe 120 ml');
+        update public.prov_remisiones set productos = '1 × Gel Frío 250 ml' where cuenta = 'T_TAB_CO' and id = 501;`);
+      const t = (await logistica(logi))!;
+      const dup = t.duplicados as { guia: string; productos: string | null; contenido: string }[];
+      expect(dup.map((d) => d.productos)).toEqual(['2 × Crema Aloe 120 ml', '2 × Crema Aloe 120 ml']);
+      expect(dup[0]!.contenido).toContain('Crema A');
+      expect((t.sueltas as { id: number; productos: string }[]).find((r) => r.id === 501)!.productos).toBe('1 × Gel Frío 250 ml');
+    });
+
     it('tablero_indicadores_rango: solo el rango pedido más las fotos de hoy, y solo con el módulo', async () => {
       await db.exec(`insert into public.prov_indicadores (cuenta, periodo, bloque, desde, hasta, datos)
         values ('T_TAB_CO', 'rango', 'ventas', '2026-11-03', '2026-11-09', '{"kpis":{"ventas":5}}')`);
