@@ -22,3 +22,20 @@ export async function decidirDuplicado(_prev: EstadoDecision, fd: FormData): Pro
   revalidatePath("/tablero/gerencia");
   return { ok: true };
 }
+
+// Estado actual de una lista de guías (la que logística sube en un archivo). Solo el tablero de logística.
+export type FilaConsulta = {
+  buscada: string; guia: string | null; vigencia: string; est: string | null; estado_effi: string | null; fecha_trans: string | null; fecha_anular: string | null;
+  ultimo_cambio: string | null; transportadora: string | null; dropshipper: string | null; destinatario: string | null; ciudad: string | null;
+  valor_recaudo: number | null; contenido: string | null; remision: string | null; relacion: string | null;
+};
+export type ResultadoConsulta = { ok: true; leida: string | null; n_buscadas: number; n_encontradas: number; filas: FilaConsulta[] } | { ok: false; error: string };
+
+export async function consultarGuias(cuenta: string, guias: string[]): Promise<ResultadoConsulta> {
+  if (!guias.length) return { ok: false, error: "No se encontraron números de guía en el archivo." };
+  if (guias.length > 5000) return { ok: false, error: "Máximo 5.000 guías por consulta." };
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("logistica_consultar_guias", { p_cuenta: cuenta, p_guias: guias });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, ...(data as Omit<Extract<ResultadoConsulta, { ok: true }>, "ok">) };
+}

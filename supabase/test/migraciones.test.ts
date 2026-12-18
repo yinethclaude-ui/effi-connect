@@ -1162,6 +1162,18 @@ describe('migraciones de Supabase', () => {
       expect((t2.duplicados as { antes: unknown[] }[])[0]!.antes).toHaveLength(1);
     });
 
+    it('consultar una lista de guías: estado actual, anuladas, sin ceros a la izquierda y no encontradas; solo logística', async () => {
+      const r = await como(lg, async () => (await db.query<{ r: Record<string, any> }>(
+        "select public.logistica_consultar_guias('T_LOG2', array[' g1 ', 'G3', 'NOEXISTE', 'G1', '']) as r")).rows[0]!.r);
+      expect(r.n_buscadas).toBe(3);
+      expect(r.n_encontradas).toBe(2);
+      const f = r.filas as { buscada: string; vigencia: string; est: string | null }[];
+      expect(f.map((x) => [x.buscada, x.vigencia])).toEqual([['G1', 'Vigente'], ['G3', 'Anulada'], ['NOEXISTE', 'No encontrada']]);
+      expect(f[0]!.est).toBe('PENDIENTE');
+      const sin = await como(cm, async () => (await db.query<{ r: Record<string, any> }>("select public.logistica_consultar_guias('T_LOG2', array['G1']) as r")).rows[0]!.r);
+      expect(sin.n_buscadas).toBe(0);
+    });
+
     it('relectura: la relación de despacho de la guía se copia tal cual y un cambio de estado marca el último cambio', async () => {
       const fila = (rel: string | null) => JSON.stringify([{ empresa: '901', sucursal: '1', id: '1', fecha_trans: new Date().toISOString(), est_guia_efficommerce: '1', id_relacion_despacho: rel, prefijo_relacion_despacho: rel ? 'PPAL' : null }]);
       await db.query(`select public.effi_upsert_guias('T_LOG2', $1::jsonb)`, [fila('99')]);

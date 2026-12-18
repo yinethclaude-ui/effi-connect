@@ -6,6 +6,7 @@ import { FiltroPeriodo } from "@/components/filtro-periodo";
 import { CabeceraTablero, SinCuenta } from "@/components/tableros";
 import type { DatosLogistica } from "@/components/listas-logistica";
 import { VistaLogistica, leerVista, type InformeDuplicados } from "@/components/vista-logistica";
+import { ConsultarGuias } from "@/components/consultar-guias";
 
 // 🚦 Tablero de logística: lo que despachos tiene que revisar. Todo sale del estado ACTUAL en Effi (las guías se releen
 // cada 15 min y las remisiones cada 3 h) y las guías anuladas nunca cuentan. Las acciones (relaciones de despacho,
@@ -40,8 +41,11 @@ export default async function TableroLogisticaPage({ searchParams }: PageProps<"
       {!cuenta ? <SinCuenta /> : error || !d ? (
         <div className="card p-6 text-sm text-red">No se pudo cargar el tablero{error ? `: ${error.message}` : ""}.</div>
       ) : (
+        <>
+        <ConsultarGuias cuenta={cuenta} />
         <VistaLogistica d={d} informe={inf as InformeDuplicados | null} cuenta={cuenta} modo="logistica" ruta="/tablero/logistica"
           conservar={{ ...base, ...conPeriodo }} vista={vista} orden={orden} rezago={rezago} quieta={quieta} dd={dd} textoPeriodo={textosPeriodo(per).en} />
+        </>
       )}
     </div>
   );
