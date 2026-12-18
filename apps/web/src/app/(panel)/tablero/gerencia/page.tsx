@@ -92,10 +92,10 @@ export default async function TableroGerenciaPage({ searchParams }: PageProps<"/
   // ── Prioridades: solo lo que está mal, lo más grave primero ──
   const pr: Prioridad[] = [];
   for (const a of alertas) pr.push({ luz: NIVEL[a.nivel] === "rojo" ? "rojo" : "naranja", texto: `${a.titulo}: ${entero(a.cantidad)}`, href: a.enlace ? `https://effi.com.co/${a.enlace}` : undefined });
-  if (l && l.n_rezagadas > 0) pr.push({ luz: l.n_rezagadas >= 20 ? "rojo" : "naranja", texto: `${entero(l.n_rezagadas)} guías rezagadas sin salir a despacho`, href: "/tablero/logistica?v=rezagadas#listas" });
-  if (l && l.n_sueltas > 0) pr.push({ luz: l.n_sueltas >= 20 ? "rojo" : "naranja", texto: `${entero(l.n_sueltas)} remisiones sin guía (anular o despachar)`, href: "/tablero/logistica?v=sueltas#listas" });
-  if (l && l.n_duplicados > 0) pr.push({ luz: "naranja", texto: `${entero(l.n_duplicados)} posibles ventas duplicadas por revisar`, href: "/tablero/logistica?v=duplicados#listas" });
-  if (l && l.n_quietas > 0) pr.push({ luz: l.n_quietas >= 30 ? "rojo" : "naranja", texto: `${entero(l.n_quietas)} guías en camino sin movimiento hace más de 5 días`, href: "/tablero/logistica?v=quietas#listas" });
+  if (l && l.n_rezagadas > 0) pr.push({ luz: l.n_rezagadas >= 20 ? "rojo" : "naranja", texto: `${entero(l.n_rezagadas)} guías rezagadas sin salir a despacho`, href: "/tablero/logistica?p=todo&v=rezagadas#listas" });
+  if (l && l.n_sueltas > 0) pr.push({ luz: l.n_sueltas >= 20 ? "rojo" : "naranja", texto: `${entero(l.n_sueltas)} remisiones sin guía (anular o despachar)`, href: "/tablero/logistica?p=todo&v=sueltas#listas" });
+  if (l && l.n_duplicados > 0) pr.push({ luz: "naranja", texto: `${entero(l.n_duplicados)} posibles ventas duplicadas por revisar`, href: "/tablero/logistica?p=todo&v=duplicados#listas" });
+  if (l && l.n_quietas > 0) pr.push({ luz: l.n_quietas >= 30 ? "rojo" : "naranja", texto: `${entero(l.n_quietas)} guías en camino sin movimiento hace más de 5 días`, href: "/tablero/logistica?p=todo&v=quietas#listas" });
   if (cajaNegativa) pr.push({ luz: "rojo", texto: `Saldo negativo en ${num(te.saldo_cajas) < 0 ? "cajas" : "bancos"}: ${$(num(te.saldo_cajas) < 0 ? te.saldo_cajas : te.saldo_bancos)}`, detalle: "Suele ser un pago registrado sin su ingreso" });
   if (pctVencido != null && pctVencido >= 0.4) pr.push({ luz: "rojo", texto: `Cartera vencida: ${$(car.cxc_vencida)} (${pctTxt(pctVencido)} de lo que nos deben)` });
   if (efectividad != null && efectividad < 0.7) pr.push({ luz: efectividad < 0.6 ? "rojo" : "naranja", texto: `Efectividad de entrega en ${pctTxt(efectividad)} (meta 70 %)` });
@@ -178,9 +178,9 @@ export default async function TableroGerenciaPage({ searchParams }: PageProps<"/
                   <Tarjeta titulo="Devoluciones" valor={pctTxt(pctDevol)} luz={pctDevol == null ? "gris" : luzSi(pctDevol > 0.25, pctDevol > 0.15)} nota="De las guías ya cerradas" />
                   <Tarjeta titulo="Días de entrega" valor={diasEntrega != null ? `${diasEntrega.toFixed(1).replace(".", ",")} días` : "—"} luz={diasEntrega == null ? "gris" : luzSi(diasEntrega > 6, diasEntrega > 4)} nota="Promedio desde que se crea la guía" />
                   <Tarjeta titulo="Flete por guía" valor={tot.g ? $(tot.f / tot.g) : "—"} luz="gris" nota={`Total ${$(tot.f)} ${enPeriodo}`} />
-                  <Tarjeta titulo="Rezagadas (hoy)" valor={entero(l.n_rezagadas)} luz={luzSi(l.n_rezagadas >= 20, l.n_rezagadas > 0)} nota="Generadas y sin salir" href="/tablero/logistica?v=rezagadas#listas" />
-                  <Tarjeta titulo="Sin movimiento (hoy)" valor={entero(l.n_quietas)} luz={luzSi(l.n_quietas >= 30, l.n_quietas > 0)} nota={`${entero(l.estados_30d.NOVEDAD ?? 0)} con novedad`} href="/tablero/logistica?v=quietas#listas" />
-                  <Tarjeta titulo="Sin guía (hoy)" valor={l.remisiones_cargadas ? entero(l.n_sueltas) : "—"} luz={l.remisiones_cargadas ? luzSi(l.n_sueltas >= 20, l.n_sueltas > 0) : "gris"} nota={`${entero(l.n_duplicados)} posibles duplicados`} href="/tablero/logistica?v=sueltas#listas" />
+                  <Tarjeta titulo="Rezagadas (hoy)" valor={entero(l.n_rezagadas)} luz={luzSi(l.n_rezagadas >= 20, l.n_rezagadas > 0)} nota="Generadas y sin salir" href="/tablero/logistica?p=todo&v=rezagadas#listas" />
+                  <Tarjeta titulo="Sin movimiento (hoy)" valor={entero(l.n_quietas)} luz={luzSi(l.n_quietas >= 30, l.n_quietas > 0)} nota={`${entero(l.estados_30d.NOVEDAD ?? 0)} con novedad`} href="/tablero/logistica?p=todo&v=quietas#listas" />
+                  <Tarjeta titulo="Sin guía (hoy)" valor={l.remisiones_cargadas ? entero(l.n_sueltas) : "—"} luz={l.remisiones_cargadas ? luzSi(l.n_sueltas >= 20, l.n_sueltas > 0) : "gris"} nota={`${entero(l.n_duplicados)} posibles duplicados`} href="/tablero/logistica?p=todo&v=sueltas#listas" />
                 </Grilla>
                 {t30.length > 0 && (
                   <TablaScroll>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { primeraRuta, tableroInicio, type Acceso } from '../src/lib/modulos';
-import { leerPeriodo, textoRango } from '../src/lib/periodo-tablero';
+import { leerPeriodo, periodoLogistica, textoRango } from '../src/lib/periodo-tablero';
 
 const empleado = (modulos: string[]): Acceso => ({ rol: 'empleado', activo: true, modulos, fide: 'oculto' });
 
@@ -31,5 +31,19 @@ describe('tableros: periodo de gerencia', () => {
     expect(leerPeriodo({ d: '2026-12-20', h: '2026-12-10' }, hoy)).toMatchObject({ id: 'rango', desde: '2026-12-10', hasta: hoy });
     expect(leerPeriodo({ d: '2026-12-05' }, hoy)).toMatchObject({ desde: '2026-12-05', hasta: '2026-12-05' });
     expect(textoRango('2025-12-20', '2026-01-05')).toBe('20 dic 2025 al 5 ene 2026');
+  });
+});
+
+describe('tableros: periodo de logística', () => {
+  it('por defecto esta semana, de lunes a hoy; el lunes solo el lunes', () => {
+    expect(periodoLogistica({}, '2026-12-18')).toMatchObject({ id: 'semana', desde: '2026-12-14', hasta: '2026-12-18' });
+    expect(periodoLogistica({}, '2026-12-21')).toMatchObject({ desde: '2026-12-21', hasta: '2026-12-21' });
+    expect(periodoLogistica({}, '2026-12-20')).toMatchObject({ desde: '2026-12-14', hasta: '2026-12-20' });
+  });
+  it('los demás atajos, todo sin fechas y fechas a elección', () => {
+    expect(periodoLogistica({ p: 'semana_ant' }, '2026-12-18')).toMatchObject({ desde: '2026-12-07', hasta: '2026-12-13' });
+    expect(periodoLogistica({ p: 'ayer' }, '2026-12-18')).toMatchObject({ desde: '2026-12-17', hasta: '2026-12-17' });
+    expect(periodoLogistica({ p: 'todo' }, '2026-12-18')).toMatchObject({ desde: null, hasta: null });
+    expect(periodoLogistica({ d: '2026-12-01', h: '2026-12-05', p: 'hoy' }, '2026-12-18')).toMatchObject({ id: 'rango', desde: '2026-12-01', hasta: '2026-12-05' });
   });
 });
