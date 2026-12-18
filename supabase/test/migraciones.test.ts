@@ -1013,6 +1013,25 @@ describe('migraciones de Supabase', () => {
       expect((t.sueltas as { id: number; productos: string }[]).find((r) => r.id === 501)!.productos).toBe('1 × Gel Frío 250 ml');
     });
 
+    it('reconciliación: encola volver a leer guías (sin duplicar el job) y remisiones; remisiones sin guía con "Todo" mira 90 días', async () => {
+      await db.exec("delete from public.effi_sync_jobs where recurso = 'guias'");
+      const n1 = (await db.query<{ n: number }>('select public.effi_reconciliar_guias(60) as n')).rows[0]!.n;
+      const n2 = (await db.query<{ n: number }>('select public.effi_reconciliar_guias(60) as n')).rows[0]!.n;
+      expect(n1).toBeGreaterThan(0);
+      expect(n2).toBe(0);
+      await db.exec(`insert into public.prov_sync (cuenta, avance) values ('T_TAB_CO', now()) on conflict (cuenta) do update set avance = now();
+        select public.prov_reconciliar_remisiones(90);`);
+      const av = await db.query<{ ok: boolean }>("select avance < now() - interval '89 days' as ok from public.prov_sync where cuenta = 'T_TAB_CO'");
+      expect(av.rows[0]!.ok).toBe(true);
+      const jobs = await db.query<{ jobname: string }>("select jobname from cron.job where jobname in ('effi-reconciliar-guias', 'prov-reconciliar-remisiones') order by 1");
+      expect(jobs.rows.map((r) => r.jobname)).toEqual(['effi-reconciliar-guias', 'prov-reconciliar-remisiones']);
+      await db.exec(`insert into public.prov_remisiones (cuenta, sucursal, id, fecha_trans, total, distribuidor, vigente)
+        values ('T_TAB_CO', 1, 600, now() - interval '70 days', 100, 'Drop Viejo', true)`);
+      const t = (await logistica(logi))!;
+      expect((t.sueltas as { id: number }[]).some((r) => r.id === 600)).toBe(true);
+      await db.exec("delete from public.prov_remisiones where cuenta = 'T_TAB_CO' and id = 600");
+    });
+
     it('tablero_indicadores_rango: solo el rango pedido más las fotos de hoy, y solo con el módulo', async () => {
       await db.exec(`insert into public.prov_indicadores (cuenta, periodo, bloque, desde, hasta, datos)
         values ('T_TAB_CO', 'rango', 'ventas', '2026-11-03', '2026-11-09', '{"kpis":{"ventas":5}}')`);

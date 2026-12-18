@@ -96,7 +96,7 @@ export default async function TableroLogisticaPage({ searchParams }: PageProps<"
               </label>
               <button type="submit" className="rounded-full bg-blue px-4 py-1.5 font-semibold text-white">Aplicar</button>
               {per.id !== "semana" && <a href={`${hrefPer("semana")}#listas`} className="text-muted hover:text-text underline">Volver a esta semana</a>}
-              <span className="text-muted ml-auto">{d.filtrado ? `Mostrando lo creado del ${d.desde} al ${d.hasta}` : "Todo: guías de los últimos 60 días y remisiones de 30"}</span>
+              <span className="text-muted ml-auto">{d.filtrado ? `Mostrando lo creado del ${d.desde} al ${d.hasta}` : "Todo: guías de los últimos 60 días y remisiones de 90"}</span>
             </form>
             <nav className="flex gap-2 overflow-x-auto mb-4" aria-label="Listas">
               {VISTAS.map((v) => (
