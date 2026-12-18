@@ -1,13 +1,13 @@
 import { exigirModulo } from "@/lib/supabase/server";
 import { cambio, cuentasTablero, indicadoresPeriodo, num, type BloqueEffi, type Indicadores } from "@/lib/tableros";
 import { hoyBogota } from "@/lib/filtros";
-import { leerPeriodo } from "@/lib/periodo-tablero";
+import { leerPeriodo, textosPeriodo } from "@/lib/periodo-tablero";
+import { VistaLogistica, leerVista, type InformeDuplicados } from "@/components/vista-logistica";
 import { FiltroPeriodo } from "@/components/filtro-periodo";
-import { dinero, entero, haceCuanto, pct } from "@/lib/formato";
+import { dinero, entero, haceCuanto } from "@/lib/formato";
 import { CabeceraTablero, Delta, Ranking, SinCuenta, Tarjeta } from "@/components/tableros";
-import { Chip, Panel, TablaScroll, Vacio } from "@/components/ui";
-import { ESTADOS, ListaGuias, Sueltas, type DatosLogistica, type Transp } from "@/components/listas-logistica";
-import { semaforoEfectividad } from "@/lib/paises";
+import { Vacio } from "@/components/ui";
+import type { DatosLogistica, Transp } from "@/components/listas-logistica";
 
 // 📊 Tablero comercial: solo consulta. Ventas (facturas + remisiones) con los indicadores de Effi, más las remisiones por
 // dropshipper y ciudad. Una cuenta a la vez.
@@ -26,16 +26,18 @@ export default async function TableroComercialPage({ searchParams }: PageProps<"
   const per = leerPeriodo(sp, hoy);
   const { desde, hasta } = per;
   const conPeriodo: Record<string, string> = per.id === "rango" ? { d: desde, h: hasta } : { p: per.id };
-  const [{ ind }, { data: com }, { data: log }] = cuenta
+  const orden = sp.o === "desc" ? "desc" : "asc";
+  const vista = leerVista(sp.v);
+  const dd = typeof sp.dd === "string" && sp.dd ? sp.dd : undefined;
+  const [{ ind }, { data: com }, { data: log }, { data: inf }] = cuenta
     ? await Promise.all([
       indicadoresPeriodo(supabase, cuenta, per),
       supabase.rpc("tablero_comercial", { p_cuenta: cuenta, p_desde: desde, p_hasta: hasta }),
-      supabase.rpc("tablero_logistica", { p_cuenta: cuenta }),
+      supabase.rpc("tablero_logistica", { p_cuenta: cuenta, p_desde: desde, p_hasta: hasta, p_orden: orden }),
+      vista === "informe" ? supabase.rpc("logistica_informe_duplicados", { p_cuenta: cuenta, p_desde: desde, p_hasta: hasta }) : Promise.resolve({ data: null }),
     ])
-    : [{ ind: null }, { data: null }, { data: null }];
+    : [{ ind: null }, { data: null }, { data: null }, { data: null }];
   const l = log as DatosLogistica | null;
-  const vista = sp.v === "sueltas" ? "sueltas" : "rezagadas";
-  const hrefV = (v: string) => `/tablero/comercial?${new URLSearchParams({ ...(cuenta ? { c: cuenta } : {}), ...conPeriodo, v })}#despachos`;
   const i = (ind ?? {}) as Indicadores;
   const c = com as Comercial | null;
   const v = i.ventas?.kpis ?? {}, va = i.ventas?.kpis_anterior ?? {};
@@ -74,49 +76,11 @@ export default async function TableroComercialPage({ searchParams }: PageProps<"
           {!lista(i.ventas, "articulos").length && <Vacio>Sin ventas en este periodo.</Vacio>}
         </>
       )}
-      {cuenta && (c?.guias || l) && (
+      {cuenta && l && (
         <div id="despachos" className="space-y-3">
           <h2 className="font-display text-lg font-semibold mt-2">Despachos (solo consulta)</h2>
-          {c?.guias && (
-            <Panel titulo="Guías despachadas en el periodo" detalle={`${entero(c.guias.total)} guías creadas · recaudo ${$(num(c.guias.recaudo))} · con su estado actual`}>
-              <div className="grid gap-2 grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 mb-4">
-                {ESTADOS.map((e) => (
-                  <div key={e.id} className="rounded-xl border border-line p-3">
-                    <div className="text-[11px] text-muted">{e.label}</div>
-                    <div className="num text-xl font-semibold">{entero(c.guias!.estados[e.id] ?? 0)}</div>
-                  </div>
-                ))}
-              </div>
-              {c.guias.transportadoras.length ? (
-                <TablaScroll>
-                  <thead><tr><th className="text-left">Transportadora</th><th className="text-right">Guías</th><th className="text-right">Entregadas</th><th className="text-right">Devueltas</th><th className="text-right">Abiertas</th><th className="text-right">Efectividad</th></tr></thead>
-                  <tbody>
-                    {c.guias.transportadoras.map((t) => (
-                      <tr key={t.transportadora}>
-                        <td>{t.transportadora}</td><td className="text-right num">{entero(t.guias)}</td><td className="text-right num">{entero(t.entregadas)}</td>
-                        <td className="text-right num">{entero(t.devoluciones)}</td><td className="text-right num">{entero(t.abiertas)}</td>
-                        <td className="text-right"><Chip s={semaforoEfectividad(t.efectividad)}>{pct(t.efectividad)}</Chip></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </TablaScroll>
-              ) : <Vacio>Sin guías en este periodo.</Vacio>}
-            </Panel>
-          )}
-          {l && (
-            <section className="card p-4 sm:p-5 min-w-0">
-              <nav className="flex gap-2 overflow-x-auto mb-4" aria-label="Listas">
-                {[{ id: "rezagadas", label: `Guías rezagadas (${entero(l.n_rezagadas)})` }, { id: "sueltas", label: `Remisiones para anular (${l.remisiones_cargadas ? entero(l.n_sueltas) : "—"})` }].map((x) => (
-                  <a key={x.id} href={hrefV(x.id)} aria-current={x.id === vista ? "page" : undefined}
-                    className={`whitespace-nowrap rounded-full border px-3.5 py-1.5 text-sm ${x.id === vista ? "border-blue bg-blue/15 text-text font-medium" : "border-tint/10 text-muted hover:text-text"}`}>{x.label}</a>
-                ))}
-              </nav>
-              {vista === "rezagadas"
-                ? <ListaGuias filas={l.rezagadas} total={l.n_rezagadas} vacio="No hay guías rezagadas." cols="rezagada" />
-                : l.remisiones_cargadas ? <Sueltas filas={l.sueltas} total={l.n_sueltas} cuenta={cuenta} />
-                : <Vacio>Las remisiones de venta se están cargando desde Effi.</Vacio>}
-            </section>
-          )}
+          <VistaLogistica d={l} informe={inf as InformeDuplicados | null} cuenta={cuenta} modo="consulta" ruta="/tablero/comercial"
+            conservar={{ ...(cuenta ? { c: cuenta } : {}), ...conPeriodo }} vista={vista} orden={orden} rezago={1} quieta={5} dd={dd} textoPeriodo={textosPeriodo(per).en} />
         </div>
       )}
     </div>
