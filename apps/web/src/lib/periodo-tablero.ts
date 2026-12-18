@@ -49,7 +49,7 @@ export function leerPeriodo(sp: { p?: unknown; d?: unknown; h?: unknown }, hoy: 
 export const PERIODOS_LOGISTICA = [
   { id: "hoy", label: "Hoy", texto: "hoy" }, { id: "ayer", label: "Ayer", texto: "ayer" },
   { id: "semana", label: "Esta semana", texto: "esta semana" }, { id: "semana_ant", label: "Semana pasada", texto: "la semana pasada" },
-  { id: "mes", label: "Este mes", texto: "este mes" }, { id: "todo", label: "Todo", texto: "los últimos 60 días" },
+  { id: "mes", label: "Este mes", texto: "este mes" }, { id: "todo", label: "Todo", texto: "los últimos 150 días" },
 ] as const;
 export type PeriodoLogistica = { id: (typeof PERIODOS_LOGISTICA)[number]["id"] | "rango"; desde: string | null; hasta: string | null; label: string; texto: string };
 

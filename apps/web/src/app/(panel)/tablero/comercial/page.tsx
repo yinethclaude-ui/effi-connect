@@ -122,7 +122,7 @@ export default async function TableroComercialPage({ searchParams }: PageProps<"
           {l && (
             <section className="card p-4 sm:p-5 min-w-0">
               <nav className="flex gap-2 overflow-x-auto mb-4" aria-label="Listas">
-                {[{ id: "rezagadas", label: `Guías rezagadas (${entero(l.n_rezagadas)})` }, { id: "sueltas", label: `Remisiones sin guía (${l.remisiones_cargadas ? entero(l.n_sueltas) : "—"})` }].map((x) => (
+                {[{ id: "rezagadas", label: `Guías rezagadas (${entero(l.n_rezagadas)})` }, { id: "sueltas", label: `Remisiones para anular (${l.remisiones_cargadas ? entero(l.n_sueltas) : "—"})` }].map((x) => (
                   <a key={x.id} href={hrefV(x.id)} aria-current={x.id === vista ? "page" : undefined}
                     className={`whitespace-nowrap rounded-full border px-3.5 py-1.5 text-sm ${x.id === vista ? "border-blue bg-blue/15 text-text font-medium" : "border-tint/10 text-muted hover:text-text"}`}>{x.label}</a>
                 ))}
