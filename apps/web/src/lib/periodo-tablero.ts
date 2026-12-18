@@ -1,11 +1,13 @@
 import { sumarDias } from "./filtros";
 
-// Periodo de los tableros comercial y de gerencia. Los fijos ya vienen calculados de Effi cada 30 min; "rango" es
-// cualquier otro par de fechas (?d=…&h=…) y se pide a Effi en el momento.
+// Periodo de los tres tableros (gerencia, logística y comercial), con el mismo filtro y por defecto "esta semana"
+// (lunes a hoy). Los indicadores de Effi de hoy, ayer, 7 días, mes y mes anterior ya vienen calculados cada 30 min;
+// "esta semana" y "rango" (cualquier otro par de fechas, ?d=…&h=…) se piden a Effi en el momento.
 export const PERIODOS = [
-  { id: "hoy", label: "Hoy" }, { id: "ayer", label: "Ayer" }, { id: "7d", label: "Últimos 7 días" },
+  { id: "hoy", label: "Hoy" }, { id: "ayer", label: "Ayer" }, { id: "semana", label: "Esta semana" }, { id: "7d", label: "Últimos 7 días" },
   { id: "mes", label: "Este mes" }, { id: "mes_ant", label: "Mes anterior" },
 ] as const;
+export const PRECALCULADOS: readonly string[] = ["hoy", "ayer", "7d", "mes", "mes_ant"];
 export type PeriodoFijo = (typeof PERIODOS)[number]["id"];
 export type Periodo = { id: PeriodoFijo | "rango"; desde: string; hasta: string; label: string };
 
@@ -18,6 +20,7 @@ export function fechasPeriodo(p: PeriodoFijo, hoy: string): [string, string] {
   if (p === "hoy") return [hoy, hoy];
   if (p === "ayer") return [sumarDias(hoy, -1), sumarDias(hoy, -1)];
   if (p === "7d") return [sumarDias(hoy, -6), hoy];
+  if (p === "semana") return [lunesDe(hoy), hoy];
   if (p === "mes_ant") { const fin = sumarDias(mes, -1); return [`${fin.slice(0, 8)}01`, fin]; }
   return [mes, hoy];
 }
@@ -29,7 +32,7 @@ export function textoRango(desde: string, hasta: string) {
 }
 
 // ?p=7d → periodo fijo. ?d=&h= → si coincide con un periodo fijo se usa ese (ya calculado); si no, "rango".
-// Fechas futuras se recortan a hoy, y un rango al revés se voltea. Sin nada: este mes.
+// Fechas futuras se recortan a hoy, y un rango al revés se voltea. Sin nada: esta semana.
 export function leerPeriodo(sp: { p?: unknown; d?: unknown; h?: unknown }, hoy: string): Periodo {
   if (esFecha(sp.d) || esFecha(sp.h)) {
     let d = esFecha(sp.d) ? sp.d : (sp.h as string), h = esFecha(sp.h) ? sp.h : (sp.d as string);
@@ -39,33 +42,29 @@ export function leerPeriodo(sp: { p?: unknown; d?: unknown; h?: unknown }, hoy: 
     const fijo = PERIODOS.find((x) => { const [a, b] = fechasPeriodo(x.id, hoy); return a === d && b === h; });
     return fijo ? { id: fijo.id, desde: d, hasta: h, label: fijo.label } : { id: "rango", desde: d, hasta: h, label: textoRango(d, h) };
   }
-  const fijo = PERIODOS.find((x) => x.id === sp.p) ?? PERIODOS[3];
+  const fijo = PERIODOS.find((x) => x.id === sp.p) ?? PERIODOS[2];
   const [desde, hasta] = fechasPeriodo(fijo.id, hoy);
   return { id: fijo.id, desde, hasta, label: fijo.label };
 }
 
-// Tablero de logística: por defecto "esta semana" (lunes a hoy; el lunes solo muestra el lunes). ?d=&h= = fechas a
-// elección (el formulario de las listas). "todo" = sin filtro de fechas.
-export const PERIODOS_LOGISTICA = [
-  { id: "hoy", label: "Hoy", texto: "hoy" }, { id: "ayer", label: "Ayer", texto: "ayer" },
-  { id: "semana", label: "Esta semana", texto: "esta semana" }, { id: "semana_ant", label: "Semana pasada", texto: "la semana pasada" },
-  { id: "mes", label: "Este mes", texto: "este mes" }, { id: "todo", label: "Todo", texto: "los últimos 150 días" },
-] as const;
-export type PeriodoLogistica = { id: (typeof PERIODOS_LOGISTICA)[number]["id"] | "rango"; desde: string | null; hasta: string | null; label: string; texto: string };
+// Textos del periodo para frases: "Ventas de la semana", "guías creadas esta semana".
+const TEXTOS: Record<string, [string, string]> = {
+  hoy: ["hoy", "de hoy"], ayer: ["ayer", "de ayer"], semana: ["esta semana", "de la semana"], "7d": ["los últimos 7 días", "de 7 días"],
+  mes: ["este mes", "del mes"], mes_ant: ["el mes anterior", "del mes anterior"], todo: ["los últimos 150 días", "de 150 días"],
+};
+export function textosPeriodo(p: { id: string; desde: string | null; hasta: string | null }): { en: string; del: string } {
+  const t = TEXTOS[p.id];
+  if (t) return { en: t[0], del: t[1] };
+  const r = p.desde && p.hasta ? textoRango(p.desde, p.hasta) : "";
+  return { en: `del ${r}`, del: "del periodo" };
+}
 
 export const lunesDe = (iso: string) => sumarDias(iso, -((new Date(`${iso}T12:00:00Z`).getUTCDay() + 6) % 7));
 
+// Logística usa el mismo periodo; además acepta ?p=todo (sin filtro de fechas: guías de 150 días y todas las
+// remisiones), que es a donde llevan los enlaces de gerencia.
+export type PeriodoLogistica = { id: Periodo["id"] | "todo"; desde: string | null; hasta: string | null; label: string };
 export function periodoLogistica(sp: { p?: unknown; d?: unknown; h?: unknown }, hoy: string): PeriodoLogistica {
-  if (esFecha(sp.d) || esFecha(sp.h)) {
-    const d = esFecha(sp.d) ? sp.d : null, h = esFecha(sp.h) ? sp.h : null;
-    const label = d && h ? textoRango(d, h) : d ? `Desde ${textoRango(d, d)}` : `Hasta ${textoRango(h!, h!)}`;
-    return { id: "rango", desde: d, hasta: h, label, texto: d && h ? `del ${label}` : label.toLowerCase() };
-  }
-  const p = PERIODOS_LOGISTICA.find((x) => x.id === sp.p) ?? PERIODOS_LOGISTICA[2];
-  const lunes = lunesDe(hoy);
-  const [desde, hasta]: [string | null, string | null] =
-    p.id === "hoy" ? [hoy, hoy] : p.id === "ayer" ? [sumarDias(hoy, -1), sumarDias(hoy, -1)]
-    : p.id === "semana" ? [lunes, hoy] : p.id === "semana_ant" ? [sumarDias(lunes, -7), sumarDias(lunes, -1)]
-    : p.id === "mes" ? [`${hoy.slice(0, 8)}01`, hoy] : [null, null];
-  return { id: p.id, desde, hasta, label: p.label, texto: p.texto };
+  if (sp.p === "todo" && !esFecha(sp.d) && !esFecha(sp.h)) return { id: "todo", desde: null, hasta: null, label: "Todo" };
+  return leerPeriodo(sp, hoy);
 }

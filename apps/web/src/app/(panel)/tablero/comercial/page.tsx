@@ -1,7 +1,8 @@
-import Link from "next/link";
 import { exigirModulo } from "@/lib/supabase/server";
-import { cambio, cuentasTablero, num, type BloqueEffi, type Indicadores } from "@/lib/tableros";
-import { hoyBogota, sumarDias } from "@/lib/filtros";
+import { cambio, cuentasTablero, indicadoresPeriodo, num, type BloqueEffi, type Indicadores } from "@/lib/tableros";
+import { hoyBogota } from "@/lib/filtros";
+import { leerPeriodo } from "@/lib/periodo-tablero";
+import { FiltroPeriodo } from "@/components/filtro-periodo";
 import { dinero, entero, haceCuanto, pct } from "@/lib/formato";
 import { CabeceraTablero, Delta, Ranking, SinCuenta, Tarjeta } from "@/components/tableros";
 import { Chip, Panel, TablaScroll, Vacio } from "@/components/ui";
@@ -10,20 +11,8 @@ import { semaforoEfectividad } from "@/lib/paises";
 
 // 📊 Tablero comercial: solo consulta. Ventas (facturas + remisiones) con los indicadores de Effi, más las remisiones por
 // dropshipper y ciudad. Una cuenta a la vez.
-const PERIODOS = [
-  { id: "hoy", label: "Hoy" }, { id: "ayer", label: "Ayer" }, { id: "7d", label: "Últimos 7 días" },
-  { id: "mes", label: "Este mes" }, { id: "mes_ant", label: "Mes anterior" },
-] as const;
 type Comercial = { remisiones_cargadas: boolean; n: number; total: number; devoluciones: number; n_dropshipping: number; total_dropshipping: number; dropshippers: { nombre: string; remisiones: number; total: number }[]; ciudades: { nombre: string; remisiones: number; total: number }[]; guias?: { total: number; recaudo: number; estados: Record<string, number>; transportadoras: Transp[] } };
 
-function rango(p: string, hoy: string): [string, string] {
-  const mes = `${hoy.slice(0, 8)}01`;
-  if (p === "hoy") return [hoy, hoy];
-  if (p === "ayer") return [sumarDias(hoy, -1), sumarDias(hoy, -1)];
-  if (p === "7d") return [sumarDias(hoy, -6), hoy];
-  if (p === "mes_ant") { const fin = sumarDias(mes, -1); return [`${fin.slice(0, 8)}01`, fin]; }
-  return [mes, hoy];
-}
 const lista = (b: BloqueEffi | undefined, g: string) => {
   const l = b?.graficos?.[g];
   return (l?.categorias ?? []).map((c, i) => ({ nombre: c, valor: num(l!.valores?.[i]) })).filter((f) => f.valor > 0);
@@ -33,35 +22,30 @@ export default async function TableroComercialPage({ searchParams }: PageProps<"
   await exigirModulo("tablero_comercial");
   const sp = await searchParams;
   const { supabase, cuentas, cuenta } = await cuentasTablero("tablero_comercial", sp.c);
-  const periodo = PERIODOS.find((p) => p.id === sp.p)?.id ?? "mes";
-  const [desde, hasta] = rango(periodo, hoyBogota());
-  const [{ data: ind }, { data: com }, { data: log }] = cuenta
+  const hoy = hoyBogota();
+  const per = leerPeriodo(sp, hoy);
+  const { desde, hasta } = per;
+  const conPeriodo: Record<string, string> = per.id === "rango" ? { d: desde, h: hasta } : { p: per.id };
+  const [{ ind }, { data: com }, { data: log }] = cuenta
     ? await Promise.all([
-      supabase.rpc("tablero_indicadores", { p_cuenta: cuenta, p_periodo: periodo }),
+      indicadoresPeriodo(supabase, cuenta, per),
       supabase.rpc("tablero_comercial", { p_cuenta: cuenta, p_desde: desde, p_hasta: hasta }),
       supabase.rpc("tablero_logistica", { p_cuenta: cuenta }),
     ])
-    : [{ data: null }, { data: null }, { data: null }];
+    : [{ ind: null }, { data: null }, { data: null }];
   const l = log as DatosLogistica | null;
   const vista = sp.v === "sueltas" ? "sueltas" : "rezagadas";
-  const hrefV = (v: string) => `/tablero/comercial?${new URLSearchParams({ ...(cuenta ? { c: cuenta } : {}), p: periodo, v })}#despachos`;
+  const hrefV = (v: string) => `/tablero/comercial?${new URLSearchParams({ ...(cuenta ? { c: cuenta } : {}), ...conPeriodo, v })}#despachos`;
   const i = (ind ?? {}) as Indicadores;
   const c = com as Comercial | null;
   const v = i.ventas?.kpis ?? {}, va = i.ventas?.kpis_anterior ?? {};
   const $ = (x: number) => (cuenta ? dinero(x, cuenta) : String(x));
-  const href = (p: string) => `/tablero/comercial?${new URLSearchParams({ ...(cuenta ? { c: cuenta } : {}), p })}`;
 
   return (
     <div className="space-y-4">
       <CabeceraTablero titulo="📊 Tablero comercial" ruta="/tablero/comercial" cuentas={cuentas} cuenta={cuenta}
         detalle={<>Ventas, remisiones, lo que más se vende y cómo van los despachos, solo consulta. Cifras de Effi actualizadas cada 30 min{i.ventas?._actualizado ? ` · última ${haceCuanto(i.ventas._actualizado)}` : ""}.</>}
-        extra={
-          <div className="ml-auto inline-flex rounded-xl border border-line bg-tint/[0.02] p-0.5 text-xs">
-            {PERIODOS.map((p) => (
-              <Link key={p.id} href={href(p.id)} className={`rounded-lg px-3 py-1 font-semibold transition-colors ${p.id === periodo ? "bg-blue/25 text-text" : "text-muted hover:text-text"}`}>{p.label}</Link>
-            ))}
-          </div>
-        } />
+        extra={<FiltroPeriodo ruta="/tablero/comercial" id={per.id} desde={desde} hasta={hasta} hoy={hoy} conservar={cuenta ? { c: cuenta } : {}} />} />
       {!cuenta ? <SinCuenta /> : !i.ventas ? (
         <div className="card p-10 text-center text-sm text-muted">Las cifras de ventas de Effi llegan en la próxima actualización (cada 30 minutos). Vuelve a abrir el tablero en un rato.</div>
       ) : (
