@@ -4,7 +4,8 @@ import type { Celda } from "@/lib/xlsx";
 import { Tarjeta, type Luz } from "./tableros";
 import { Chip, Panel, TablaScroll, Vacio } from "./ui";
 import { BotonExcel } from "./boton-excel";
-import { luzDe, textoMeta, type Metas } from "@/lib/metas";
+import { luzDe, textoMeta, type Metas, type Parametros } from "@/lib/metas";
+import { DevolucionesPorRevisar, EfectividadZonas, FlujoDia, type LogisticaExtra } from "./logistica-extra";
 import { Duplicados, ESTADOS, GuiasPorAnular, ListaGuias, ListaRemisiones, type DatosLogistica } from "./listas-logistica";
 
 // El tablero de logística completo, igual en los tres tableros:
@@ -34,10 +35,10 @@ const n = (x: unknown) => Number(x) || 0;
 const minutos = (iso: string | null) => (iso ? (Date.now() - Date.parse(iso)) / 60000 : Infinity);
 const pctTxt = (v: number | null) => (v == null ? "—" : `${(v * 100).toFixed(1).replace(".", ",")} %`);
 
-export function VistaLogistica({ d, informe, cuenta, modo, ruta, conservar, vista, orden, rezago, quieta, dd, textoPeriodo, metas = {} }: {
+export function VistaLogistica({ d, informe, cuenta, modo, ruta, conservar, vista, orden, rezago, quieta, dd, textoPeriodo, metas = {}, extra, parametros = {} }: {
   d: DatosLogistica; informe: InformeDuplicados | null; cuenta: string; modo: "logistica" | "consulta";
   ruta: string; conservar: Record<string, string>; vista: VistaLogistica; orden: string; rezago: number; quieta: number;
-  dd?: string; textoPeriodo: string; metas?: Metas;
+  dd?: string; textoPeriodo: string; metas?: Metas; extra?: LogisticaExtra | null; parametros?: Parametros;
 }) {
   const edita = modo === "logistica";
   const href = (v: string) => `${ruta}?${new URLSearchParams({ ...conservar, o: orden, v })}#listas`;
@@ -85,6 +86,8 @@ export function VistaLogistica({ d, informe, cuenta, modo, ruta, conservar, vist
           <Tarjeta titulo="Flete por guía" valor={tot.g ? dinero(tot.f / tot.g, cuenta) : "—"} luz="gris" nota={`Total ${dinero(tot.f, cuenta)}`} />
         </div>
       </div>
+
+      {extra && <FlujoDia x={extra} cuenta={cuenta} metas={metas} parametros={parametros} textoPeriodo={periodo} />}
 
       <div>
         <p className="mb-2 text-xs text-muted">Avisos de lo creado <b className="text-text">{textoPeriodo}</b>{d.filtrado ? ` (${d.desde} al ${d.hasta})` : ": guías de los últimos 150 días y todas las remisiones"}. Toca una tarjeta para ver el listado.</p>
@@ -158,21 +161,29 @@ export function VistaLogistica({ d, informe, cuenta, modo, ruta, conservar, vist
       <Panel titulo="Entregas por transportadora" detalle={`Guías creadas ${periodo}. Efectividad = entregadas / (entregadas + devueltas)`}>
         {t.length ? (
           <TablaScroll>
-            <thead><tr><th className="text-left">Transportadora</th><th className="text-right">Guías</th><th className="text-right">Entregadas</th><th className="text-right">Devueltas</th><th className="text-right">Abiertas</th><th className="text-right">Efectividad</th><th className="text-right">Días entrega</th><th className="text-right">Flete por guía</th></tr></thead>
+            <thead><tr><th className="text-left">Transportadora</th><th className="text-right">Guías</th><th className="text-right">Entregadas</th><th className="text-right">Devueltas</th><th className="text-right">Abiertas</th><th className="text-right">Efectividad</th><th className="text-right">% devolución</th><th className="text-right">Días entrega</th><th className="text-right">Flete por guía</th>{extra && <><th className="text-right">Recaudo pendiente</th><th className="text-right">Días en pagar</th></>}</tr></thead>
             <tbody>
               {t.map((x) => (
                 <tr key={x.transportadora}>
                   <td>{x.transportadora}</td><td className="text-right num">{entero(x.guias)}</td><td className="text-right num">{entero(x.entregadas)}</td>
                   <td className="text-right num">{entero(x.devoluciones)}</td><td className="text-right num">{entero(x.abiertas)}</td>
-                  <td className="text-right"><Chip s={semaforoEfectividad(x.efectividad)}>{pct(x.efectividad)}</Chip></td>
+                  <td className="text-right">{x.efectividad == null ? <span className="text-xs text-muted">Sin datos de estado</span> : <Chip s={semaforoEfectividad(x.efectividad)}>{pct(x.efectividad)}</Chip>}</td>
+                  <td className="text-right num">{n(x.entregadas) + n(x.devoluciones) ? pctTxt(n(x.devoluciones) / (n(x.entregadas) + n(x.devoluciones))) : "—"}</td>
                   <td className="text-right num">{x.dias_entrega != null ? n(x.dias_entrega).toFixed(1).replace(".", ",") : "—"}</td>
                   <td className="text-right num">{n(x.guias) ? dinero(n(x.flete) / n(x.guias), cuenta) : "—"}</td>
+                  {extra && <>
+                    <td className="text-right num">{extra.transportadoras[x.transportadora]?.recaudo_pendiente ? dinero(extra.transportadoras[x.transportadora]!.recaudo_pendiente, cuenta) : "—"}</td>
+                    <td className="text-right num">{extra.transportadoras[x.transportadora]?.dias_pago != null ? n(extra.transportadoras[x.transportadora]!.dias_pago).toFixed(1).replace(".", ",") : "—"}</td>
+                  </>}
                 </tr>
               ))}
             </tbody>
           </TablaScroll>
         ) : <Vacio>Sin guías {periodo}.</Vacio>}
+        {extra && <p className="mt-2 text-xs text-muted">Recaudo pendiente = recaudo contraentrega de guías entregadas que Effi todavía no acredita. Días en pagar = promedio entre la entrega y el recaudo acreditado.</p>}
       </Panel>
+      {extra && <EfectividadZonas x={extra} textoPeriodo={periodo} />}
+      {extra && <DevolucionesPorRevisar x={extra} cuenta={cuenta} edita={edita} />}
     </div>
   );
 }

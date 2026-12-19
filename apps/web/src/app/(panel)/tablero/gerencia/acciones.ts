@@ -2,7 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
-import { INDICADORES } from "@/lib/metas";
+import { INDICADORES, PARAMETROS } from "@/lib/metas";
+import { leerGastosFijos } from "@/lib/gerencia-calculos";
 
 // Metas de los semáforos y último mes cerrado por la contadora. La base valida que sea alguien con el tablero de gerencia.
 export type EstadoForm = { ok: boolean; error?: string } | null;
@@ -40,6 +41,33 @@ export async function marcarCierre(_prev: EstadoForm, fd: FormData): Promise<Est
   if (!/^\d{4}-\d{2}$/.test(mes)) return { ok: false, error: "Elige el mes." };
   const supabase = await createClient();
   const { error } = await supabase.rpc("gerencia_marcar_cierre", { p_cuenta: cuenta, p_mes: `${mes}-01` });
+  if (error) return { ok: false, error: error.message };
+  revalidatePath("/tablero/gerencia");
+  return { ok: true };
+}
+
+// Parámetros de operación (empaque, revisión de devoluciones). Vacío = sin definir.
+export async function guardarParametros(_prev: EstadoForm, fd: FormData): Promise<EstadoForm> {
+  const cuenta = String(fd.get("cuenta") ?? "");
+  const valores: Record<string, number | null> = {};
+  for (const p of PARAMETROS) {
+    const v = leer(fd.get(p.id), false);
+    if (Number.isNaN(v) || (v != null && v < 0)) return { ok: false, error: `Revisa el número de “${p.nombre}”.` };
+    valores[p.id] = v;
+  }
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("tablero_parametros_guardar", { p_cuenta: cuenta, p_valores: valores });
+  if (error) return { ok: false, error: error.message };
+  revalidatePath("/tablero", "layout");
+  return { ok: true };
+}
+
+export async function guardarGastosFijos(_prev: EstadoForm, fd: FormData): Promise<EstadoForm> {
+  const cuenta = String(fd.get("cuenta") ?? "");
+  const { gastos, error: e } = leerGastosFijos(String(fd.get("gastos") ?? ""));
+  if (e) return { ok: false, error: e };
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("gerencia_gastos_fijos_guardar", { p_cuenta: cuenta, p_gastos: gastos });
   if (error) return { ok: false, error: error.message };
   revalidatePath("/tablero/gerencia");
   return { ok: true };

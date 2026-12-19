@@ -1099,6 +1099,68 @@ describe('migraciones de Supabase', () => {
     });
   });
 
+  describe('gerencia fase 3: parámetros, gastos fijos, devoluciones y logística extra', () => {
+    const ge = '00000000-0000-0000-0000-000000000061';
+    const lo = '00000000-0000-0000-0000-000000000062';
+    const q = <T,>(u: string, sql: string, p: unknown[] = []) => como(u, async () => (await db.query<{ r: T }>(sql, p)).rows[0]!.r);
+    beforeAll(async () => {
+      await db.query("insert into auth.users (id, email) values ($1, 'ge3@example.com'), ($2, 'lo3@example.com')", [ge, lo]);
+      await db.exec(`
+        insert into public.effi_accounts (slug, nombre, tipo, pais, divisa, empresa_id) values ('T_F3', 'Prov F3', 'proveeduria', 'CO', 'COP', 71);
+        update public.app_usuarios set rol = 'proveedor', activo = true, nombre = 'Ger Tres' where user_id in ('${ge}', '${lo}');
+        insert into public.app_permisos (user_id, cuenta, modulos) values ('${ge}', 'T_F3', array['tablero_gerencia']), ('${lo}', 'T_F3', array['tablero_logistica']);
+        insert into public.effi_guias (cuenta, empresa, sucursal, id, guia, fecha_trans, est_guia_efficommerce, fecha_estado_final, fecha_recaudo, recaudo, valor_recaudo,
+            nombre_transportadora_efficommerce, nombre_empresa_distribuidor, nombre_ciudad_destinatario, transaccion_dropshipping, vigente) values
+          ('T_F3', 1, 1, 1, '990000000001', now() - interval '6 days', 4, now() - interval '2 days', null, true, 50000, 'Transp A', 'Drop A', 'Ciudad 1', 501, true),
+          ('T_F3', 1, 1, 2, '990000000002', now() - interval '6 days', 4, now() - interval '3 days', now() - interval '1 day', true, 40000, 'Transp A', 'Drop A', 'Ciudad 1', 502, true),
+          ('T_F3', 1, 1, 3, '990000000003', now() - interval '6 days', 5, now() - interval '3 days', null, true, 30000, 'Transp A', 'Drop A', 'Ciudad 1', 503, true),
+          ('T_F3', 1, 1, 4, '990000000004', now() - interval '2 hours', 1, null, null, true, 20000, 'Transp A', 'Drop A', 'Ciudad 1', 504, true),
+          ('T_F3', 1, 1, 5, '990000000005', now() - interval '3 days', 2, null, null, true, 10000, 'Transp A', 'Drop A', 'Ciudad 1', 505, true);
+        insert into public.prov_remisiones (cuenta, sucursal, id, id_transaccion, fecha_trans, total, subtotal, impuestos, distribuidor, vigente, transaccion_dropshipping, detalles) values
+          ('T_F3', 1, 503, 'PPAL-503', now() - interval '6 days', 119000, 100000, 19000, 'Drop A', true, 503, '[{"referencia":"R1","descripcion":"Vestido","cantidad":2,"subtotal":100000,"iva":19000}]'),
+          ('T_F3', 1, 504, 'PPAL-504', now() - interval '2 hours', 59500, 50000, 9500, 'Drop A', true, 504, '[{"referencia":"R2","descripcion":"Blusa","cantidad":1,"subtotal":50000,"iva":9500}]');
+      `);
+    });
+
+    it('parámetros: solo gerencia los guarda; logística los lee; vacíos se borran', async () => {
+      await expect(q(lo, "select public.tablero_parametros_guardar('T_F3', '{\"paquetes_turno\": 10}'::jsonb) as r")).rejects.toThrow();
+      expect(await q(ge, "select public.tablero_parametros_guardar('T_F3', '{\"paquetes_turno\": 10, \"costo_turno_empaque\": 5000}'::jsonb) as r")).toBe(2);
+      expect(await q(lo, "select public.tablero_parametros_leer('T_F3') as r")).toEqual({ paquetes_turno: 10, costo_turno_empaque: 5000 });
+      await q(ge, "select public.tablero_parametros_guardar('T_F3', '{\"paquetes_turno\": null}'::jsonb) as r");
+      expect(await q(lo, "select public.tablero_parametros_leer('T_F3') as r")).toEqual({ costo_turno_empaque: 5000 });
+    });
+
+    it('gastos fijos: se reemplaza la lista y solo los ve gerencia', async () => {
+      expect(await q(ge, `select public.gerencia_gastos_fijos_guardar('T_F3', '[{"concepto":"Arriendo","monto":1000,"dias":[5]},{"concepto":"Nómina","monto":3000,"dias":[15,30,40]},{"concepto":"","monto":1}]'::jsonb) as r`)).toBe(2);
+      const g = await q<{ concepto: string; dias: number[] }[]>(ge, "select public.gerencia_gastos_fijos_leer('T_F3') as r");
+      expect(g.map((x) => [x.concepto, x.dias])).toEqual([['Nómina', [15, 30]], ['Arriendo', [5]]]);
+      expect(await q(ge, `select public.gerencia_gastos_fijos_guardar('T_F3', '[{"concepto":"Arriendo","monto":1200}]'::jsonb) as r`)).toBe(1);
+      expect(await q(lo, "select public.gerencia_gastos_fijos_leer('T_F3') as r")).toEqual([]);
+      await expect(q(lo, "select public.gerencia_gastos_fijos_guardar('T_F3', '[]'::jsonb) as r")).rejects.toThrow();
+    });
+
+    it('logística extra: pendientes, devoluciones en pesos, recaudo pendiente por transportadora y revisión de devoluciones', async () => {
+      const x = await q<Record<string, any>>(lo, "select public.tablero_logistica_extra('T_F3') as r");
+      expect(x.flujo.pendientes).toBe(1);
+      expect(x.flujo.recibidos_hoy).toBeGreaterThanOrEqual(0);
+      expect(x.devoluciones).toMatchObject({ n: 1, valor: 100000, pendientes: 1 });
+      expect(x.transportadoras['Transp A']).toMatchObject({ recaudo_pendiente: 50000, pct_devolucion: 0.3333 });
+      expect(x.prendas_despachadas).toBe(2);
+      await expect(q(ge, "select public.logistica_revisar_devolucion('T_F3', '1-1-3', 'inventario') as r")).rejects.toThrow();
+      await expect(q(lo, "select public.logistica_revisar_devolucion('T_F3', '1-1-3', 'baja', '') as r")).rejects.toThrow();
+      await q(lo, "select public.logistica_revisar_devolucion('T_F3', '1-1-3', 'baja', 'Mancha en la falda') as r");
+      const y = await q<Record<string, any>>(ge, "select public.tablero_logistica_extra('T_F3') as r");
+      expect(y.devoluciones).toMatchObject({ pendientes: 0, baja: 1 });
+    });
+
+    it('finanzas: recaudo que tiene Effi por antigüedad y prendas del periodo, solo gerencia', async () => {
+      const f = await q<Record<string, any>>(ge, "select public.gerencia_finanzas('T_F3', (now() - interval '30 days')::date, (now() + interval '1 day')::date) as r");
+      expect(f.recaudo_effi).toMatchObject({ total: 50000, n: 1, d0_30: 50000, en_camino: 30000 });
+      expect(f.remisiones).toMatchObject({ pedidos: 2, prendas: 3 });
+      expect(await q(lo, "select public.gerencia_finanzas('T_F3', now()::date, now()::date) as r")).toBeNull();
+    });
+  });
+
   describe('logística: reglas de proveedor dropshipping', () => {
     const lg = '00000000-0000-0000-0000-000000000041';
     const cm = '00000000-0000-0000-0000-000000000042';
