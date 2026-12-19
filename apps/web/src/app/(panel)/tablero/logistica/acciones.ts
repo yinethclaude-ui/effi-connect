@@ -39,3 +39,17 @@ export async function consultarGuias(cuenta: string, guias: string[]): Promise<R
   if (error) return { ok: false, error: error.message };
   return { ok: true, ...(data as Omit<Extract<ResultadoConsulta, { ok: true }>, "ok">) };
 }
+
+// Revisión de una devolución recibida: vuelve al inventario, se da de baja o va a reproceso (con nota).
+export async function revisarDevolucion(_prev: EstadoDecision, fd: FormData): Promise<EstadoDecision> {
+  const cuenta = String(fd.get("cuenta") ?? "");
+  const clave = String(fd.get("clave") ?? "");
+  const resultado = String(fd.get("resultado") ?? "");
+  const nota = String(fd.get("nota") ?? "").trim();
+  if (resultado !== "inventario" && nota.length < 5) return { ok: false, error: "Escribe qué tenía la prenda." };
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("logistica_revisar_devolucion", { p_cuenta: cuenta, p_clave: clave, p_resultado: resultado, p_nota: nota || null });
+  if (error) return { ok: false, error: error.message };
+  revalidatePath("/tablero", "layout");
+  return { ok: true };
+}

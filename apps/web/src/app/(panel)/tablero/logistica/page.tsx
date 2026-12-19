@@ -2,7 +2,8 @@ import { exigirModulo } from "@/lib/supabase/server";
 import { cuentasTablero } from "@/lib/tableros";
 import { hoyBogota } from "@/lib/filtros";
 import { periodoLogistica, textosPeriodo } from "@/lib/periodo-tablero";
-import type { Metas } from "@/lib/metas";
+import type { Metas, Parametros } from "@/lib/metas";
+import type { LogisticaExtra } from "@/components/logistica-extra";
 import { FiltroPeriodo } from "@/components/filtro-periodo";
 import { CabeceraTablero, SinCuenta } from "@/components/tableros";
 import type { DatosLogistica } from "@/components/listas-logistica";
@@ -24,13 +25,15 @@ export default async function TableroLogisticaPage({ searchParams }: PageProps<"
   const orden = sp.o === "desc" ? "desc" : "asc";
   const vista = leerVista(sp.v);
   const dd = typeof sp.dd === "string" && sp.dd ? sp.dd : undefined;
-  const [{ data, error }, { data: inf }, { data: met }] = cuenta
+  const [{ data, error }, { data: inf }, { data: met }, { data: lx }, { data: par }] = cuenta
     ? await Promise.all([
       supabase.rpc("tablero_logistica", { p_cuenta: cuenta, p_dias_rezago: rezago, p_dias_quieta: quieta, p_desde: per.desde, p_hasta: per.hasta, p_orden: orden }),
       vista === "informe" ? supabase.rpc("logistica_informe_duplicados", { p_cuenta: cuenta, p_desde: per.desde, p_hasta: per.hasta }) : Promise.resolve({ data: null }),
       supabase.rpc("tablero_metas_leer", { p_cuenta: cuenta }),
+      supabase.rpc("tablero_logistica_extra", { p_cuenta: cuenta, p_desde: per.desde, p_hasta: per.hasta }),
+      supabase.rpc("tablero_parametros_leer", { p_cuenta: cuenta }),
     ])
-    : [{ data: null, error: null }, { data: null }, { data: null }];
+    : [{ data: null, error: null }, { data: null }, { data: null }, { data: null }, { data: null }];
   const d = data as DatosLogistica | null;
   const base = { ...(cuenta ? { c: cuenta } : {}), r: String(rezago), q: String(quieta) };
   const conPeriodo: Record<string, string> = per.id === "rango" ? { d: per.desde!, h: per.hasta! } : { p: per.id };
@@ -46,7 +49,8 @@ export default async function TableroLogisticaPage({ searchParams }: PageProps<"
         <>
         <ConsultarGuias cuenta={cuenta} />
         <VistaLogistica d={d} informe={inf as InformeDuplicados | null} cuenta={cuenta} modo="logistica" ruta="/tablero/logistica"
-          conservar={{ ...base, ...conPeriodo }} vista={vista} orden={orden} rezago={rezago} quieta={quieta} dd={dd} textoPeriodo={textosPeriodo(per).en} metas={(met ?? {}) as Metas} />
+          conservar={{ ...base, ...conPeriodo }} vista={vista} orden={orden} rezago={rezago} quieta={quieta} dd={dd} textoPeriodo={textosPeriodo(per).en} metas={(met ?? {}) as Metas}
+          extra={lx as LogisticaExtra | null} parametros={(par ?? {}) as Parametros} />
         </>
       )}
     </div>

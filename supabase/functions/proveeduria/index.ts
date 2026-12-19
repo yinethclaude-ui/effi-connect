@@ -176,7 +176,7 @@ async function refrescar(cuenta: { slug: string; tz_offset_min: number }, key: s
   return { guardados: filas.length, errores };
 }
 
-const RANGO = ['ventas', 'compras', 'clientes'];
+const RANGO = ['ventas', 'compras', 'clientes', 'wallets'];
 const esFecha = (x: unknown): x is string => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x) && !Number.isNaN(Date.parse(`${x}T12:00:00Z`));
 
 async function porRango(req: Request) {
