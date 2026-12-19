@@ -1,9 +1,9 @@
-import { dinero, entero, fechaHora } from "@/lib/formato";
+import { dinero, entero } from "@/lib/formato";
 import { horasHabiles } from "@/lib/gerencia-calculos";
 import { luzDe, textoMeta, type Metas, type Parametros } from "@/lib/metas";
 import { Tarjeta } from "./tableros";
 import { Panel, TablaScroll, Vacio } from "./ui";
-import { RevisarDevolucion } from "./revisar-devolucion";
+import { TablaDevoluciones } from "./revisar-devolucion";
 
 // Lo que la fase 3 del documento de gerencia agrega al tablero de logística (igual en los tres tableros):
 // flujo del día por corte, devoluciones en pesos y su revisión, productividad de empaque, peores ciudades y
@@ -79,22 +79,10 @@ export function FlujoDia({ x, cuenta, metas, parametros, textoPeriodo }: { x: Lo
 export function DevolucionesPorRevisar({ x, cuenta, edita }: { x: LogisticaExtra; cuenta: string; edita: boolean }) {
   const l = x.devoluciones.lista;
   return (
-    <Panel titulo="Devoluciones por revisar" detalle={edita ? "Marca cada devolución cuando la revises en la oficina" : "Solo consulta: las marca la persona de logística"}>
+    <Panel titulo="Devoluciones por revisar" detalle={edita ? "Marca cada devolución cuando la revises en la oficina: una por una o varias a la vez" : "Solo consulta: las marca la persona de logística"}>
       <div id="devoluciones" className="scroll-mt-4" />
       {l.length ? (
-        <TablaScroll>
-          <thead><tr><th className="text-left">Guía</th><th className="text-left">Remisión</th><th className="text-left">Dropshipper</th><th className="text-left">Transportadora</th><th className="text-left">Recibida</th><th className="text-right">Días</th><th className="text-right">Valor sin IVA</th>{edita && <th className="text-left">Revisión</th>}</tr></thead>
-          <tbody>
-            {l.map((z) => (
-              <tr key={z.clave}>
-                <td className="num">{z.guia ?? z.clave}</td><td className="num">{z.remision ?? "—"}</td><td>{z.dropshipper}</td><td>{z.transportadora}</td>
-                <td>{fechaHora(z.recibida)}</td><td className="text-right num">{z.dias.toLocaleString("es-CO")}</td>
-                <td className="text-right num">{z.valor != null ? dinero(z.valor, cuenta) : "—"}</td>
-                {edita && <td><RevisarDevolucion cuenta={cuenta} clave={z.clave} /></td>}
-              </tr>
-            ))}
-          </tbody>
-        </TablaScroll>
+        <TablaDevoluciones filas={l} cuenta={cuenta} edita={edita} />
       ) : <Vacio>No hay devoluciones pendientes por revisar.</Vacio>}
     </Panel>
   );

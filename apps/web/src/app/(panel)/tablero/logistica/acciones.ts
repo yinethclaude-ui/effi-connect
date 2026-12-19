@@ -53,3 +53,18 @@ export async function revisarDevolucion(_prev: EstadoDecision, fd: FormData): Pr
   revalidatePath("/tablero", "layout");
   return { ok: true };
 }
+
+// Varias devoluciones a la vez, con el mismo resultado y la misma nota.
+export async function revisarDevoluciones(_prev: EstadoDecision, fd: FormData): Promise<EstadoDecision & { n?: number }> {
+  const cuenta = String(fd.get("cuenta") ?? "");
+  const claves = String(fd.get("claves") ?? "").split(",").filter(Boolean);
+  const resultado = String(fd.get("resultado") ?? "");
+  const nota = String(fd.get("nota") ?? "").trim();
+  if (!claves.length) return { ok: false, error: "Selecciona al menos una devolución." };
+  if (resultado !== "inventario" && nota.length < 5) return { ok: false, error: "Escribe qué tenían las prendas." };
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("logistica_revisar_devoluciones", { p_cuenta: cuenta, p_claves: claves, p_resultado: resultado, p_nota: nota || null });
+  if (error) return { ok: false, error: error.message };
+  revalidatePath("/tablero", "layout");
+  return { ok: true, n: Number(data) || 0 };
+}

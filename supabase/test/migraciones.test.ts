@@ -1162,6 +1162,17 @@ describe('migraciones de Supabase', () => {
       expect(await q(lo, "select public.comercial_detalle('T_F3', now()::date, now()::date) as r")).toBeNull();
     });
 
+    it('devoluciones en lote: varias guías con el mismo resultado y nota', async () => {
+      await db.exec(`insert into public.effi_guias (cuenta, empresa, sucursal, id, guia, fecha_trans, est_guia_efficommerce, fecha_estado_final, vigente) values
+        ('T_F3', 1, 1, 6, '990000000006', now() - interval '40 days', 5, now() - interval '35 days', true),
+        ('T_F3', 1, 1, 7, '990000000007', now() - interval '40 days', 5, now() - interval '34 days', true)`);
+      await expect(q(lo, "select public.logistica_revisar_devoluciones('T_F3', array['1-1-6'], 'baja', '') as r")).rejects.toThrow();
+      await expect(q(ge, "select public.logistica_revisar_devoluciones('T_F3', array['1-1-6'], 'inventario') as r")).rejects.toThrow();
+      expect(await q(lo, "select public.logistica_revisar_devoluciones('T_F3', array['1-1-6', '1-1-7', '9-9-9'], 'inventario', 'Recibidas en noviembre') as r")).toBe(2);
+      const x = await q<Record<string, any>>(lo, "select public.tablero_logistica_extra('T_F3') as r");
+      expect(x.devoluciones.lista.map((z: { clave: string }) => z.clave)).not.toContain('1-1-6');
+    });
+
     it('finanzas: recaudo que tiene Effi por antigüedad y prendas del periodo, solo gerencia', async () => {
       const f = await q<Record<string, any>>(ge, "select public.gerencia_finanzas('T_F3', (now() - interval '30 days')::date, (now() + interval '1 day')::date) as r");
       expect(f.recaudo_effi).toMatchObject({ total: 50000, n: 1, d0_30: 50000, en_camino: 30000 });
