@@ -1153,6 +1153,15 @@ describe('migraciones de Supabase', () => {
       expect(y.devoluciones).toMatchObject({ pendientes: 0, baja: 1 });
     });
 
+    it('comercial: productos por dropshipper y dropshippers por ciudad', async () => {
+      await db.exec("update public.prov_remisiones set ciudad = 'Ciudad 1' where cuenta = 'T_F3'");
+      const d = await q<Record<string, any>>(ge, "select public.comercial_detalle('T_F3', (now() - interval '30 days')::date, (now() + interval '1 day')::date) as r");
+      expect(d.dropshippers[0]).toMatchObject({ nombre: 'Drop A', remisiones: 2, valor: 150000 });
+      expect(d.dropshippers[0].productos).toEqual([{ producto: 'Vestido', cantidad: 2, valor: 100000 }, { producto: 'Blusa', cantidad: 1, valor: 50000 }]);
+      expect(d.ciudades[0]).toMatchObject({ nombre: 'Ciudad 1', remisiones: 2, dropshippers: [{ nombre: 'Drop A', remisiones: 2, valor: 150000 }] });
+      expect(await q(lo, "select public.comercial_detalle('T_F3', now()::date, now()::date) as r")).toBeNull();
+    });
+
     it('finanzas: recaudo que tiene Effi por antigüedad y prendas del periodo, solo gerencia', async () => {
       const f = await q<Record<string, any>>(ge, "select public.gerencia_finanzas('T_F3', (now() - interval '30 days')::date, (now() + interval '1 day')::date) as r");
       expect(f.recaudo_effi).toMatchObject({ total: 50000, n: 1, d0_30: 50000, en_camino: 30000 });
