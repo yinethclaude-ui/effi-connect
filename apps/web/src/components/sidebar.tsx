@@ -100,7 +100,7 @@ export function Sidebar({ acceso, email, ultimoSync, sociedad, sociedades, vista
           <div className="font-display font-semibold tracking-tight leading-tight">Effi Connect</div>
           {soloFide ? (
             <div className="text-[11px] text-muted truncate">Fidelización</div>
-          ) : sociedades ? (
+          ) : sociedades && sociedades.length > 1 ? (
             <select value={vista ?? ""} onChange={(e) => verSociedad(e.target.value)} disabled={cambiando}
               aria-label="Qué sociedad ver"
               className="mt-0.5 -ml-1 max-w-full rounded-md border border-transparent bg-transparent px-1 py-0.5 text-[11px] text-muted hover:border-line hover:text-text focus:border-line">
@@ -108,7 +108,8 @@ export function Sidebar({ acceso, email, ultimoSync, sociedad, sociedades, vista
               {sociedades.map((s) => <option key={s} value={s} className="bg-bg text-text">{s}</option>)}
             </select>
           ) : (
-            <div className="text-[11px] text-muted truncate">{sociedad}</div>
+            // Una sola sociedad: se muestra su nombre en vez de "Todas las sociedades".
+            <div className="text-[11px] text-muted truncate">{sociedades?.length === 1 ? sociedades[0] : sociedad}</div>
           )}
         </div>
         {tieneModulo(acceso, "guias") && <Link href="/en-vivo" title="Ver la operación en vivo"

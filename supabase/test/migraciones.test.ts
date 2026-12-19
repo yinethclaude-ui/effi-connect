@@ -1061,6 +1061,44 @@ describe('migraciones de Supabase', () => {
     });
   });
 
+  describe('gerencia: metas, cierre contable y valor de ayer de las prioridades', () => {
+    const ge = '00000000-0000-0000-0000-000000000051';
+    const lo = '00000000-0000-0000-0000-000000000052';
+    const q = <T,>(u: string, sql: string, p: unknown[] = []) => como(u, async () => (await db.query<{ r: T }>(sql, p)).rows[0]!.r);
+    beforeAll(async () => {
+      await db.query("insert into auth.users (id, email) values ($1, 'ge@example.com'), ($2, 'lo@example.com')", [ge, lo]);
+      await db.exec(`
+        insert into public.effi_accounts (slug, nombre, tipo, pais, divisa, empresa_id) values ('T_GER', 'Prov G', 'proveeduria', 'CO', 'COP', 70);
+        update public.app_usuarios set rol = 'proveedor', activo = true, nombre = 'Gerente' where user_id in ('${ge}', '${lo}');
+        insert into public.app_permisos (user_id, cuenta, modulos) values ('${ge}', 'T_GER', array['tablero_gerencia']), ('${lo}', 'T_GER', array['tablero_logistica']);
+      `);
+    });
+
+    it('metas: solo gerencia las guarda; logística las lee; vacías se borran', async () => {
+      await expect(q(lo, "select public.tablero_metas_guardar('T_GER', '{\"efectividad\": {\"verde\": 0.88, \"rojo\": 0.82}}'::jsonb) as r")).rejects.toThrow();
+      expect(await q(ge, "select public.tablero_metas_guardar('T_GER', '{\"efectividad\": {\"verde\": 0.88, \"rojo\": 0.82}, \"margen_bruto\": {\"verde\": 0.7, \"rojo\": 0.4}}'::jsonb) as r")).toBe(2);
+      const m = await q<Record<string, { verde: number; rojo: number; por: string }>>(lo, "select public.tablero_metas_leer('T_GER') as r");
+      expect(m.efectividad).toMatchObject({ verde: 0.88, rojo: 0.82, por: 'Gerente' });
+      await q(ge, "select public.tablero_metas_guardar('T_GER', '{\"margen_bruto\": {\"verde\": null, \"rojo\": null}}'::jsonb) as r");
+      expect(Object.keys(await q<object>(ge, "select public.tablero_metas_leer('T_GER') as r"))).toEqual(['efectividad']);
+    });
+
+    it('cierre contable: se marca el mes y lo ve gerencia; no se puede marcar un mes futuro', async () => {
+      await q(ge, "select public.gerencia_marcar_cierre('T_GER', '2026-11-20') as r");
+      expect(await q(ge, "select public.gerencia_cierre_leer('T_GER') as r")).toMatchObject({ ultimo_mes: '2026-11-01', marcado_por: 'Gerente' });
+      await expect(q(ge, "select public.gerencia_marcar_cierre('T_GER', (now() + interval '2 months')::date) as r")).rejects.toThrow();
+      await expect(q(lo, "select public.gerencia_marcar_cierre('T_GER', '2026-10-01') as r")).rejects.toThrow();
+    });
+
+    it('prioridades: guarda el valor de hoy y devuelve el de ayer', async () => {
+      await db.exec("insert into public.gerencia_prioridades_dia (cuenta, dia, clave, valor) values ('T_GER', (now() - interval '5 hours')::date - 1, 'rezagadas', 290)");
+      expect(await q(ge, "select public.gerencia_registrar_prioridades('T_GER', '{\"rezagadas\": 315, \"x\": \"no\"}'::jsonb) as r")).toEqual({ rezagadas: 290 });
+      const hoy = await db.query<{ valor: string }>("select valor from public.gerencia_prioridades_dia where cuenta = 'T_GER' and dia = (now() - interval '5 hours')::date");
+      expect(hoy.rows.map((r) => Number(r.valor))).toEqual([315]);
+      expect(await q(lo, "select public.gerencia_registrar_prioridades('T_GER', '{}'::jsonb) as r")).toEqual({});
+    });
+  });
+
   describe('logística: reglas de proveedor dropshipping', () => {
     const lg = '00000000-0000-0000-0000-000000000041';
     const cm = '00000000-0000-0000-0000-000000000042';
@@ -1147,6 +1185,7 @@ describe('migraciones de Supabase', () => {
       expect(t.duplicados_confirmados).toEqual([{ dropshipper: 'Drop C', n: 1 }]);
       expect((t.rezagadas as { guia: string }[]).map((g) => g.guia)).not.toContain('G7');
       expect((t.rezagadas as { guia: string }[]).map((g) => g.guia)).toContain('G6');
+      for (const k of ['valor_rezagadas', 'valor_sin_escaneo', 'valor_quietas', 'valor_sueltas', 'valor_revisar']) expect(t).toHaveProperty(k);
       const inf = await como(cm, async () => (await db.query<{ i: Record<string, any> }>("select public.logistica_informe_duplicados('T_LOG2') as i")).rows[0]!.i);
       expect(inf.n_duplicados).toBe(1);
       expect(inf.por_dropshipper).toEqual([{ dropshipper: 'Drop C', duplicados: 1, ya_anuladas: 0, ventas_distintas: 0 }]);
