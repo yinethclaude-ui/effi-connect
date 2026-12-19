@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { primeraRuta, tableroInicio, type Acceso } from '../src/lib/modulos';
-import { leerPeriodo, periodoLogistica, textoRango } from '../src/lib/periodo-tablero';
+import { leerPeriodo, periodoComparacion, periodoLogistica, textoRango } from '../src/lib/periodo-tablero';
 
 const empleado = (modulos: string[]): Acceso => ({ rol: 'empleado', activo: true, modulos, fide: 'oculto' });
 
@@ -45,5 +45,20 @@ describe('tableros: periodo de logística', () => {
     expect(periodoLogistica({ p: 'ayer' }, '2026-12-18')).toMatchObject({ desde: '2026-12-17', hasta: '2026-12-17' });
     expect(periodoLogistica({ p: 'todo' }, '2026-12-18')).toMatchObject({ desde: null, hasta: null });
     expect(periodoLogistica({ d: '2026-12-01', h: '2026-12-05', p: 'todo' }, '2026-12-18')).toMatchObject({ id: 'rango', desde: '2026-12-01', hasta: '2026-12-05' });
+  });
+});
+
+describe('tableros: comparación con el periodo equivalente anterior', () => {
+  const hoy = '2026-12-19'; // sábado
+  const cmp = (p: string) => periodoComparacion(leerPeriodo({ p }, hoy));
+  it('cada atajo se compara con la misma cantidad de días', () => {
+    expect(leerPeriodo({}, hoy, 'mes').id).toBe('mes');
+    expect(cmp('hoy')).toEqual({ desde: '2026-12-12', hasta: '2026-12-12', texto: 'vs. sáb 12 dic' });
+    expect(cmp('semana')).toMatchObject({ desde: '2026-12-07', hasta: '2026-12-12', texto: 'vs. lun 7 dic – sáb 12 dic' });
+    expect(cmp('mes')).toMatchObject({ desde: '2026-11-01', hasta: '2026-11-19' });
+    expect(cmp('mes_ant')).toMatchObject({ desde: '2026-10-01', hasta: '2026-10-31' });
+    expect(cmp('7d')).toMatchObject({ desde: '2026-12-06', hasta: '2026-12-12' });
+    expect(periodoComparacion({ id: 'mes', desde: '2027-03-01', hasta: '2027-03-31' })).toMatchObject({ desde: '2027-02-01', hasta: '2027-02-28' });
+    expect(periodoComparacion({ id: 'rango', desde: '2026-12-10', hasta: '2026-12-14' })).toMatchObject({ desde: '2026-12-05', hasta: '2026-12-09' });
   });
 });

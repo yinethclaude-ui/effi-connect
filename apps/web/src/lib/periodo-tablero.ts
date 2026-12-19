@@ -33,7 +33,7 @@ export function textoRango(desde: string, hasta: string) {
 
 // ?p=7d → periodo fijo. ?d=&h= → si coincide con un periodo fijo se usa ese (ya calculado); si no, "rango".
 // Fechas futuras se recortan a hoy, y un rango al revés se voltea. Sin nada: esta semana.
-export function leerPeriodo(sp: { p?: unknown; d?: unknown; h?: unknown }, hoy: string): Periodo {
+export function leerPeriodo(sp: { p?: unknown; d?: unknown; h?: unknown }, hoy: string, defecto: PeriodoFijo = "semana"): Periodo {
   if (esFecha(sp.d) || esFecha(sp.h)) {
     let d = esFecha(sp.d) ? sp.d : (sp.h as string), h = esFecha(sp.h) ? sp.h : (sp.d as string);
     if (d > h) [d, h] = [h, d];
@@ -42,7 +42,7 @@ export function leerPeriodo(sp: { p?: unknown; d?: unknown; h?: unknown }, hoy: 
     const fijo = PERIODOS.find((x) => { const [a, b] = fechasPeriodo(x.id, hoy); return a === d && b === h; });
     return fijo ? { id: fijo.id, desde: d, hasta: h, label: fijo.label } : { id: "rango", desde: d, hasta: h, label: textoRango(d, h) };
   }
-  const fijo = PERIODOS.find((x) => x.id === sp.p) ?? PERIODOS[2];
+  const fijo = PERIODOS.find((x) => x.id === sp.p) ?? PERIODOS.find((x) => x.id === defecto)!;
   const [desde, hasta] = fechasPeriodo(fijo.id, hoy);
   return { id: fijo.id, desde, hasta, label: fijo.label };
 }
@@ -67,4 +67,23 @@ export type PeriodoLogistica = { id: Periodo["id"] | "todo"; desde: string | nul
 export function periodoLogistica(sp: { p?: unknown; d?: unknown; h?: unknown }, hoy: string): PeriodoLogistica {
   if (sp.p === "todo" && !esFecha(sp.d) && !esFecha(sp.h)) return { id: "todo", desde: null, hasta: null, label: "Todo" };
   return leerPeriodo(sp, hoy);
+}
+
+// Periodo con el que se compara (misma cantidad de días del periodo equivalente anterior):
+// hoy / ayer → el mismo día de la semana anterior; esta semana (lunes a hoy) → lunes al mismo día de la semana anterior;
+// este mes (1 al día N) → 1 al día N del mes anterior; mes anterior → el mes de antes; 7 días y personalizado → el
+// rango inmediatamente anterior de igual duración.
+const DIAS_SEM = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
+const diaSem = (iso: string) => `${DIAS_SEM[new Date(`${iso}T12:00:00Z`).getUTCDay()]} ${corta(iso)}`;
+const finDeMes = (iso: string) => sumarDias(`${sumarDias(`${iso.slice(0, 8)}01`, 32).slice(0, 8)}01`, -1);
+export function periodoComparacion(p: { id: string; desde: string; hasta: string }): { desde: string; hasta: string; texto: string } {
+  const dias = Math.round((Date.parse(`${p.hasta}T12:00:00Z`) - Date.parse(`${p.desde}T12:00:00Z`)) / 86_400_000);
+  let desde: string, hasta: string;
+  if (p.id === "hoy" || p.id === "ayer" || p.id === "semana") { desde = sumarDias(p.desde, -7); hasta = sumarDias(p.hasta, -7); }
+  else if (p.id === "mes" || p.id === "mes_ant") {
+    desde = `${sumarDias(p.desde, -1).slice(0, 8)}01`;
+    const n = Number(p.hasta.slice(8, 10)), fin = finDeMes(desde);
+    hasta = p.id === "mes_ant" ? fin : `${desde.slice(0, 8)}${String(Math.min(n, Number(fin.slice(8, 10)))).padStart(2, "0")}`;
+  } else { hasta = sumarDias(p.desde, -1); desde = sumarDias(hasta, -dias); }
+  return { desde, hasta, texto: desde === hasta ? `vs. ${diaSem(desde)}` : `vs. ${diaSem(desde)} – ${diaSem(hasta)}` };
 }

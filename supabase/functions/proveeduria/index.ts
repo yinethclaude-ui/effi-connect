@@ -10,7 +10,8 @@
 // 2 días en cada pasada y, de a 20 días, el historial desde el 1 de enero (prov_sync.avance).
 // POST ...?solo=ventas  ← cron cada 10 min: solo las remisiones (sin indicadores).
 // POST ...?rango=1  { cuenta, desde, hasta }  (cabecera Authorization con la sesión de la persona) ← tablero de gerencia
-//   con fechas personalizadas: trae ventas, compras y clientes de ese rango y los guarda con periodo 'rango'.
+//   con fechas personalizadas: trae ventas, compras y clientes de ese rango y los guarda con periodo 'rango'
+//   (o 'comparar' si el cuerpo trae periodo: 'comparar', para la comparación con el periodo anterior equivalente).
 //   Solo si la persona tiene el tablero comercial o de gerencia de esa cuenta.
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
@@ -180,7 +181,9 @@ const esFecha = (x: unknown): x is string => typeof x === 'string' && /^\d{4}-\d
 
 async function porRango(req: Request) {
   const jwt = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '');
-  const b = await req.json().catch(() => ({})) as { cuenta?: string; desde?: string; hasta?: string };
+  const b = await req.json().catch(() => ({})) as { cuenta?: string; desde?: string; hasta?: string; periodo?: string };
+  // 'comparar' = el periodo anterior equivalente (tablero de gerencia); se guarda aparte para no pisar el rango pedido.
+  const periodo = b.periodo === 'comparar' ? 'comparar' : 'rango';
   if (!jwt || typeof b.cuenta !== 'string' || !esFecha(b.desde) || !esFecha(b.hasta) || b.desde > b.hasta) return json(400, { ok: false, mensaje: 'Faltan cuenta, desde o hasta' });
   if (Date.parse(b.hasta) - Date.parse(b.desde) > 400 * DAY_MS) return json(400, { ok: false, mensaje: 'El rango no puede pasar de un año' });
   // Permiso con la sesión de la persona (no con la llave de servicio).
@@ -198,7 +201,7 @@ async function porRango(req: Request) {
   const filas: unknown[] = [], errores: string[] = [];
   for (const bloque of RANGO) {
     try {
-      filas.push({ cuenta: b.cuenta, periodo: 'rango', bloque, desde: b.desde, hasta: b.hasta, datos: await mcp.indicadores(bloque, b.desde, b.hasta), actualizado_en: new Date().toISOString() });
+      filas.push({ cuenta: b.cuenta, periodo, bloque, desde: b.desde, hasta: b.hasta, datos: await mcp.indicadores(bloque, b.desde, b.hasta), actualizado_en: new Date().toISOString() });
     } catch (e) { errores.push(`${bloque}: ${(e as Error).message}`); }
   }
   if (filas.length) await sb('prov_indicadores?on_conflict=cuenta,periodo,bloque', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates' }, body: JSON.stringify(filas) });

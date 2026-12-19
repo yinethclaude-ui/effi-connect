@@ -4,6 +4,7 @@ import type { Celda } from "@/lib/xlsx";
 import { Tarjeta, type Luz } from "./tableros";
 import { Chip, Panel, TablaScroll, Vacio } from "./ui";
 import { BotonExcel } from "./boton-excel";
+import { luzDe, textoMeta, type Metas } from "@/lib/metas";
 import { Duplicados, ESTADOS, GuiasPorAnular, ListaGuias, ListaRemisiones, type DatosLogistica } from "./listas-logistica";
 
 // El tablero de logística completo, igual en los tres tableros:
@@ -33,10 +34,10 @@ const n = (x: unknown) => Number(x) || 0;
 const minutos = (iso: string | null) => (iso ? (Date.now() - Date.parse(iso)) / 60000 : Infinity);
 const pctTxt = (v: number | null) => (v == null ? "—" : `${(v * 100).toFixed(1).replace(".", ",")} %`);
 
-export function VistaLogistica({ d, informe, cuenta, modo, ruta, conservar, vista, orden, rezago, quieta, dd, textoPeriodo }: {
+export function VistaLogistica({ d, informe, cuenta, modo, ruta, conservar, vista, orden, rezago, quieta, dd, textoPeriodo, metas = {} }: {
   d: DatosLogistica; informe: InformeDuplicados | null; cuenta: string; modo: "logistica" | "consulta";
   ruta: string; conservar: Record<string, string>; vista: VistaLogistica; orden: string; rezago: number; quieta: number;
-  dd?: string; textoPeriodo: string;
+  dd?: string; textoPeriodo: string; metas?: Metas;
 }) {
   const edita = modo === "logistica";
   const href = (v: string) => `${ruta}?${new URLSearchParams({ ...conservar, o: orden, v })}#listas`;
@@ -78,9 +79,9 @@ export function VistaLogistica({ d, informe, cuenta, modo, ruta, conservar, vist
         <p className="mb-2 text-xs text-muted">Indicadores de entrega de las guías creadas <b className="text-text">{periodo}</b> (solo consulta).</p>
         <div className="grid gap-3 grid-cols-2 lg:grid-cols-5">
           <Tarjeta titulo="Guías" valor={entero(tot.g)} luz="gris" nota={`${entero(tot.e)} entregadas · ${entero(tot.dv)} devueltas`} />
-          <Tarjeta titulo="Efectividad de entrega" valor={pctTxt(efectividad)} luz={efectividad == null ? "gris" : efectividad < 0.6 ? "rojo" : efectividad < 0.7 ? "naranja" : "verde"} nota="Entregadas / (entregadas + devueltas)" />
-          <Tarjeta titulo="Devoluciones" valor={pctTxt(devol)} luz={devol == null ? "gris" : devol > 0.25 ? "rojo" : devol > 0.15 ? "naranja" : "verde"} nota="De las guías ya cerradas" />
-          <Tarjeta titulo="Días de entrega" valor={diasEntrega != null ? `${diasEntrega.toFixed(1).replace(".", ",")} días` : "—"} luz={diasEntrega == null ? "gris" : diasEntrega > 6 ? "rojo" : diasEntrega > 4 ? "naranja" : "verde"} nota="Promedio desde que se crea la guía" />
+          <Tarjeta titulo="Efectividad de entrega" valor={pctTxt(efectividad)} luz={luzDe("efectividad", efectividad, metas)} meta={textoMeta("efectividad", metas, (x) => dinero(x, cuenta))} nota="Entregadas / (entregadas + devueltas)" />
+          <Tarjeta titulo="Devoluciones" valor={pctTxt(devol)} luz={luzDe("devoluciones", devol, metas)} meta={textoMeta("devoluciones", metas, (x) => dinero(x, cuenta))} nota="De las guías ya cerradas" />
+          <Tarjeta titulo="Días de entrega" valor={diasEntrega != null ? `${diasEntrega.toFixed(1).replace(".", ",")} días` : "—"} luz={luzDe("dias_entrega", diasEntrega, metas)} meta={textoMeta("dias_entrega", metas, (x) => dinero(x, cuenta))} nota="Promedio desde que se crea la guía" />
           <Tarjeta titulo="Flete por guía" valor={tot.g ? dinero(tot.f / tot.g, cuenta) : "—"} luz="gris" nota={`Total ${dinero(tot.f, cuenta)}`} />
         </div>
       </div>

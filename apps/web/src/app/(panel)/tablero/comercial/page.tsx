@@ -2,6 +2,7 @@ import { exigirModulo } from "@/lib/supabase/server";
 import { cambio, cuentasTablero, indicadoresPeriodo, num, type BloqueEffi, type Indicadores } from "@/lib/tableros";
 import { hoyBogota } from "@/lib/filtros";
 import { leerPeriodo, textosPeriodo } from "@/lib/periodo-tablero";
+import type { Metas } from "@/lib/metas";
 import { VistaLogistica, leerVista, type InformeDuplicados } from "@/components/vista-logistica";
 import { FiltroPeriodo } from "@/components/filtro-periodo";
 import { dinero, entero, haceCuanto } from "@/lib/formato";
@@ -29,14 +30,15 @@ export default async function TableroComercialPage({ searchParams }: PageProps<"
   const orden = sp.o === "desc" ? "desc" : "asc";
   const vista = leerVista(sp.v);
   const dd = typeof sp.dd === "string" && sp.dd ? sp.dd : undefined;
-  const [{ ind }, { data: com }, { data: log }, { data: inf }] = cuenta
+  const [{ ind }, { data: com }, { data: log }, { data: inf }, { data: met }] = cuenta
     ? await Promise.all([
       indicadoresPeriodo(supabase, cuenta, per),
       supabase.rpc("tablero_comercial", { p_cuenta: cuenta, p_desde: desde, p_hasta: hasta }),
       supabase.rpc("tablero_logistica", { p_cuenta: cuenta, p_desde: desde, p_hasta: hasta, p_orden: orden }),
       vista === "informe" ? supabase.rpc("logistica_informe_duplicados", { p_cuenta: cuenta, p_desde: desde, p_hasta: hasta }) : Promise.resolve({ data: null }),
+      supabase.rpc("tablero_metas_leer", { p_cuenta: cuenta }),
     ])
-    : [{ ind: null }, { data: null }, { data: null }, { data: null }];
+    : [{ ind: null }, { data: null }, { data: null }, { data: null }, { data: null }];
   const l = log as DatosLogistica | null;
   const i = (ind ?? {}) as Indicadores;
   const c = com as Comercial | null;
@@ -53,7 +55,7 @@ export default async function TableroComercialPage({ searchParams }: PageProps<"
       ) : (
         <>
           <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
-            <Tarjeta titulo="Ventas" valor={$(num(v.ventas))} nota={<Delta v={cambio(v.ventas, va.ventas)} />} />
+            <Tarjeta titulo="Ventas · sin IVA" valor={$(num(v.subtotal))} nota={<Delta v={cambio(v.subtotal, va.subtotal)} />} />
             <Tarjeta titulo="Documentos de venta" valor={entero(v.documentos)} nota={<Delta v={cambio(v.documentos, va.documentos)} />} />
             <Tarjeta titulo="Devoluciones" valor={$(num(v.devoluciones))} nota={<Delta v={cambio(v.devoluciones, va.devoluciones)} inverso />} />
             <Tarjeta titulo="Descuentos" valor={$(num(v.descuentos))} nota={<Delta v={cambio(v.descuentos, va.descuentos)} inverso />} />
@@ -66,7 +68,7 @@ export default async function TableroComercialPage({ searchParams }: PageProps<"
             </div>
           )}
           <div className="grid gap-3 lg:grid-cols-2">
-            <Ranking titulo="Productos más vendidos" detalle="Por valor vendido" filas={lista(i.ventas, "articulos")} fmt={$} />
+            <Ranking titulo="Productos más vendidos" detalle="Por valor vendido, sin IVA" filas={lista(i.ventas, "articulos")} fmt={$} />
             {c?.remisiones_cargadas
               ? <Ranking titulo="Dropshippers que más venden" detalle="Total de sus remisiones en el periodo" filas={c.dropshippers.map((d) => ({ nombre: d.nombre, valor: num(d.total), nota: `${entero(d.remisiones)} rem.` }))} fmt={$} color="var(--green)" />
               : <Ranking titulo="Clientes que más compran" filas={lista(i.ventas, "clientes")} fmt={$} color="var(--green)" />}
@@ -80,7 +82,7 @@ export default async function TableroComercialPage({ searchParams }: PageProps<"
         <div id="despachos" className="space-y-3">
           <h2 className="font-display text-lg font-semibold mt-2">Despachos (solo consulta)</h2>
           <VistaLogistica d={l} informe={inf as InformeDuplicados | null} cuenta={cuenta} modo="consulta" ruta="/tablero/comercial"
-            conservar={{ ...(cuenta ? { c: cuenta } : {}), ...conPeriodo }} vista={vista} orden={orden} rezago={1} quieta={5} dd={dd} textoPeriodo={textosPeriodo(per).en} />
+            conservar={{ ...(cuenta ? { c: cuenta } : {}), ...conPeriodo }} vista={vista} orden={orden} rezago={1} quieta={5} dd={dd} textoPeriodo={textosPeriodo(per).en} metas={(met ?? {}) as Metas} />
         </div>
       )}
     </div>

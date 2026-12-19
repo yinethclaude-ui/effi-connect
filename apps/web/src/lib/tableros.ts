@@ -32,8 +32,9 @@ export const cambio = (act?: number | null, ant?: number | null) => (act == null
 // Si Effi no responde, vuelve lo que haya (las fotos de hoy) y error con el motivo.
 export async function indicadoresPeriodo(
   supabase: Awaited<ReturnType<typeof createClient>>, cuenta: string, p: { id: string; desde: string; hasta: string },
+  ranura: "rango" | "comparar" = "rango",
 ): Promise<{ ind: Indicadores; error?: string }> {
-  if (PRECALCULADOS.includes(p.id)) {
+  if (ranura === "rango" && PRECALCULADOS.includes(p.id)) {
     const { data } = await supabase.rpc("tablero_indicadores", { p_cuenta: cuenta, p_periodo: p.id });
     return { ind: (data ?? {}) as Indicadores };
   }
@@ -47,7 +48,7 @@ export async function indicadoresPeriodo(
     const res = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/proveeduria?rango=1`, {
       method: "POST", cache: "no-store", signal: AbortSignal.timeout(45_000),
       headers: { Authorization: `Bearer ${s.session.access_token}`, apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, "Content-Type": "application/json" },
-      body: JSON.stringify({ cuenta, desde: p.desde, hasta: p.hasta }),
+      body: JSON.stringify({ cuenta, desde: p.desde, hasta: p.hasta, periodo: ranura }),
     });
     const j = (await res.json().catch(() => null)) as { ok?: boolean; mensaje?: string; errores?: string[] } | null;
     if (!res.ok || !j?.ok) return { ind, error: j?.mensaje ?? `HTTP ${res.status}` };
