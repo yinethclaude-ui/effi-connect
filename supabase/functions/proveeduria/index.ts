@@ -102,7 +102,7 @@ async function effiGet(key: string, path: string, params: Record<string, string 
   }
 }
 
-// Artículos de la remisión con el nombre del inventario de la empresa: "1 × Conjunto Monaco Talla S · 2 × Gorra".
+// Artículos de la remisión con el nombre del inventario de la empresa: "1 × Conjunto Uno Talla S · 2 × Gorra".
 function productos(x: Record<string, unknown>) {
   const det = (x.lista_detalles ?? x.detalles) as { descripcion?: string; cantidad?: string | number }[] | undefined;
   if (!Array.isArray(det) || !det.length) return null;

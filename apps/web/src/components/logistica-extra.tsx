@@ -10,8 +10,8 @@ import { TablaDevoluciones } from "./revisar-devolucion";
 // efectividad de cada transportadora por dropshipper. Sale de tablero_logistica_extra.
 export type LogisticaExtra = {
   hoy: string; desde: string; hasta: string;
-  flujo: { recibidos_hoy: number; por_corte: Record<"07:30" | "13:30" | "15:30" | "siguiente", number>; despachados_hoy: number; pendientes: number; pendientes_desde: string[] };
-  despachadas: number; prendas_despachadas: number | null;
+  flujo: { recibidos_hoy: number; cortes_hoy?: string[] | null; por_corte: Record<string, number>; despachados_hoy: number; pendientes: number; pendientes_desde: string[] };
+  despachadas: number; despachadas_mes?: number; prendas_despachadas: number | null;
   devoluciones: {
     n: number; valor: number | null; sin_valor: number; recibidas: number; inventario: number; baja: number; reproceso: number; pendientes: number;
     lista: { clave: string; guia: string | null; remision: string | null; dropshipper: string; transportadora: string; recibida: string; valor: number | null; dias: number }[];
@@ -34,30 +34,46 @@ export function pendientesHabiles(x: LogisticaExtra, metas: Metas) {
   return { mas, horas, fuera, luz: luzDe("pendientes_horas", horas ?? (x.flujo.pendientes ? null : 0), metas) };
 }
 
+const hora12 = (hhmm: string) => { const [h, m] = hhmm.split(":").map(Number); return `${((h! + 11) % 12) + 1}:${String(m).padStart(2, "0")}`; };
+
+// Empaque (L6): paquetes despachados en el mes ÷ (turnos pagados × personas por turno); costo por unidad = valor de
+// los turnos ÷ paquetes despachados en el mes.
+export function productividadEmpaque(x: LogisticaExtra, parametros: Parametros, metas: Metas) {
+  const turnos = parametros.turnos_mes, personas = parametros.personas_turno, costoTurno = parametros.costo_turno_empaque;
+  const paquetes = x.despachadas_mes ?? null;
+  const porPersona = paquetes != null && turnos && personas ? paquetes / (turnos * personas) : null;
+  const porTurno = paquetes != null && turnos ? paquetes / turnos : null;
+  const costoUnidad = paquetes && turnos != null && costoTurno != null ? (turnos * costoTurno) / paquetes : null;
+  return { paquetes, porPersona, porTurno, costoUnidad, luz: luzDe("empaque_persona", porPersona, metas) };
+}
+
 export function FlujoDia({ x, cuenta, metas, parametros, textoPeriodo }: { x: LogisticaExtra; cuenta: string; metas: Metas; parametros: Parametros; textoPeriodo: string }) {
   const p = pendientesHabiles(x, metas);
   const c = x.flujo.por_corte;
   const d = x.devoluciones;
   const $ = (v: unknown) => dinero(v, cuenta);
-  const porTurno = parametros.paquetes_turno, costoTurno = parametros.costo_turno_empaque, turnos = parametros.turnos_mes;
-  const costoUnidad = turnos != null && costoTurno != null && x.despachadas ? (turnos * costoTurno) / x.despachadas : null;
+  const e = productividadEmpaque(x, parametros, metas);
+  const cortes = x.flujo.cortes_hoy ?? [];
+  const textoCortes = cortes.length ? cortes.map((k) => `${hora12(k)}: ${entero(c[k])}`).join(" · ") : "Hoy no hay cortes";
   return (
     <>
       <div>
-        <p className="mb-2 text-xs text-muted">Flujo de <b className="text-text">hoy</b>. Cortes de pedidos a las 7:30 a. m., 1:30 p. m. y 3:30 p. m.: cada pedido cuenta en el primer corte después de que llegó (lo de después de las 3:30 p. m. va al corte de las 7:30 del día siguiente).</p>
+        <p className="mb-2 text-xs text-muted">Flujo de <b className="text-text">hoy</b>. Cortes de pedidos: lunes a viernes 7:30 a. m. y 1:30 p. m.; sábados 7:30 a. m. y 10:30 a. m. Cada pedido cuenta en el primer corte después de que llegó; lo que llega después del último corte va al de las 7:30 del siguiente día con cortes (lo del sábado después de las 10:30 y el domingo, al lunes).</p>
         <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
           <Tarjeta titulo="Pedidos recibidos hoy" valor={entero(x.flujo.recibidos_hoy)} luz="gris"
-            nota={`Corte 7:30: ${entero(c["07:30"])} · 1:30: ${entero(c["13:30"])} · 3:30: ${entero(c["15:30"])} · para mañana: ${entero(c.siguiente)}`}
-            info="Remisiones de dropshipping creadas hoy en Effi. El corte de las 7:30 también suma lo que llegó ayer después de las 3:30 p. m." />
+            nota={`Corte ${textoCortes} · para el siguiente corte: ${entero(c.siguiente)}`}
+            info="Remisiones de dropshipping creadas hoy en Effi. El primer corte del día también suma lo que llegó después del último corte del día anterior con cortes." />
           <Tarjeta titulo="Despachados hoy" valor={entero(x.flujo.despachados_hoy)} luz="gris" nota="Guías que hoy pasaron de pendiente a en camino"
             info="Primer cambio de estado de la guía fuera de “pendiente”, según el historial de Effi (o el último cambio, si el historial no llegó)." />
           <Tarjeta titulo="Pendientes por empacar" valor={entero(x.flujo.pendientes)} luz={p.luz} meta={textoMeta("pendientes_horas", metas, $)}
             nota={p.horas != null ? `El más viejo lleva ${horasTxt(p.horas)} hábiles${p.fuera != null ? ` · ${entero(p.fuera)} pasan la meta` : ""}` : "No hay pendientes"}
             info="Guías vigentes en estado pendiente y sin relación de despacho, de los últimos 30 días. La antigüedad no cuenta sábados, domingos ni festivos de Colombia." />
-          <Tarjeta titulo="Productividad de empaque" valor={costoUnidad != null ? `${$(costoUnidad)} por unidad` : porTurno ? `${entero(Math.ceil(x.despachadas / porTurno))} turnos` : "—"}
-            luz="gris" sinDatos={!porTurno && costoUnidad == null}
-            nota={costoUnidad != null ? `${entero(turnos)} turnos pagados · ${entero(x.despachadas)} paquetes despachados ${textoPeriodo}` : `Equivale a ${entero(x.despachadas)} paquetes ${textoPeriodo}. Incompleto: falta registrar los turnos pagados`}
-            info="Costo por unidad = valor pagado en turnos ÷ paquetes despachados. Los valores del turno, los paquetes por turno y los turnos pagados los registra gerencia en “Valores de operación”." />
+          <Tarjeta titulo="Empaque del mes · por persona y turno" valor={e.porPersona != null ? `${entero(Math.round(e.porPersona))} paquetes` : "—"}
+            luz={e.luz} meta={textoMeta("empaque_persona", metas, $)} sinDatos={e.paquetes == null}
+            nota={e.porPersona != null
+              ? `${entero(Math.round(e.porTurno ?? 0))} por turno · ${entero(e.paquetes)} paquetes en ${entero(parametros.turnos_mes)} turnos${e.costoUnidad != null ? ` · ${$(e.costoUnidad)} por paquete` : ""}`
+              : `${entero(e.paquetes)} paquetes despachados este mes. Incompleto: falta registrar ${[!parametros.turnos_mes ? "los turnos pagados" : "", !parametros.personas_turno ? "las personas por turno" : ""].filter(Boolean).join(" y ")}`}
+            info="Paquetes despachados en el mes (guías creadas este mes que ya salieron) ÷ (turnos pagados × personas por turno). Costo por paquete = turnos × valor del turno ÷ paquetes. Los turnos, las personas y el valor del turno los registra gerencia en “Valores de operación”." />
         </div>
       </div>
       <div>

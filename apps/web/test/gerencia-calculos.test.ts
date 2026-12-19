@@ -37,18 +37,18 @@ describe("pagos programados", () => {
 
 describe("referencias", () => {
   it("separa la referencia de la talla y el color", () => {
-    expect(referenciaDe("Vestido Dianne Talla  L BLANCO")).toMatchObject({ nombre: "Vestido Dianne", variante: "L Blanco" });
+    expect(referenciaDe("Vestido Uno Talla  L BLANCO")).toMatchObject({ nombre: "Vestido Uno", variante: "L Blanco" });
     expect(referenciaDe("C. ORION Talla L SALMON").clave).toBe(referenciaDe("C.ORION Talla 2XL BEIGE").clave);
     expect(referenciaDe("Vestido Dama Aura Chic Talla XL").clave).toBe(referenciaDe("VESTIDO AURA CHIC TALLA L CAQUI").clave);
     expect(referenciaDe("Gorra")).toMatchObject({ nombre: "Gorra", variante: "" });
   });
   it("agrupa y calcula la cobertura", () => {
     const r = agruparReferencias([
-      { nombre: "Vestido Dianne Talla L Rojo", cantidad: 60, valor_vendido: 600, stock_actual: 10 },
-      { nombre: "Vestido Dianne Talla M Rojo", cantidad: 30, valor_vendido: 300, stock_actual: 20 },
+      { nombre: "Vestido Uno Talla L Rojo", cantidad: 60, valor_vendido: 600, stock_actual: 10 },
+      { nombre: "Vestido Uno Talla M Rojo", cantidad: 30, valor_vendido: 300, stock_actual: 20 },
       { nombre: "Blusa Sofi Talla S", cantidad: 0, valor_vendido: 0, stock_actual: 5 },
     ], 30);
-    expect(r[0]).toMatchObject({ nombre: "Vestido Dianne", vendidas: 90, stock: 30, cobertura: 10 });
+    expect(r[0]).toMatchObject({ nombre: "Vestido Uno", vendidas: 90, stock: 30, cobertura: 10 });
     expect(r[0]!.variantes.map((v) => v.variante)).toEqual(["L Rojo", "M Rojo"]);
     expect(r[1]!.cobertura).toBeNull();
   });

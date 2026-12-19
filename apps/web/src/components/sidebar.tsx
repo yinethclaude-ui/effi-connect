@@ -47,6 +47,7 @@ export function Sidebar({ acceso, email, ultimoSync, sociedad, sociedades, vista
     if (it.soloSocios && !esSocio(acceso)) return null;
     if (it.soloProveeduria && !conProveeduria) return null;
     if (it.noProveeduria && soloProveeduria && !esOwner) return null;
+    if (it.nuncaProveeduria && soloProveeduria) return null; // la proveeduría no invierte en publicidad propia
     if (it.modulo && !tieneModulo(acceso, it.modulo)) return null;
     const activo = it.href === "/" || it.exacto ? path === it.href : path.startsWith(it.href);
     return (

@@ -5,14 +5,18 @@ import { PRECALCULADOS, leerPeriodo, periodoComparacion, textoRango, textosPerio
 import { FiltroPeriodo } from "@/components/filtro-periodo";
 import { hoyBogota, sumarDias } from "@/lib/filtros";
 import { dinero, entero, fechaHora, haceCuanto } from "@/lib/formato";
-import { luzDe, textoMeta, type Metas, type Parametros } from "@/lib/metas";
-import { agruparReferencias, cajaProyectada, pagosProgramados, type FilaArticulo, type GastoFijo } from "@/lib/gerencia-calculos";
-import { pendientesHabiles, type LogisticaExtra } from "@/components/logistica-extra";
+import { claveMetaVenta, luzDe, textoMeta, type Metas, type Parametros } from "@/lib/metas";
+import { agruparReferencias, avanceVenta, cajaProyectada, pagosProgramados, type FilaArticulo, type GastoFijo } from "@/lib/gerencia-calculos";
+import { cortesSugeridos, estadoCortes, resumenTalleres, type Produccion } from "@/lib/produccion";
+import { BarraMeta, BloqueProduccion, DropshippersActividad, FichasArea, FilaResumen, MiniLinea, ProductoTerminado, peorLuz, type FichaArea, type ItemResumen } from "@/components/bloques-gerencia";
+import { TablaDropshippers, type FilaDropshipper } from "@/components/dropshippers-calidad";
+import type { Luz } from "@/components/tableros";
+import { pendientesHabiles, productividadEmpaque, type LogisticaExtra } from "@/components/logistica-extra";
 import { CabeceraTablero, Delta, SinCuenta, Tarjeta } from "@/components/tableros";
 import type { DatosLogistica } from "@/components/listas-logistica";
 import { VistaLogistica, leerVista, type InformeDuplicados } from "@/components/vista-logistica";
 import { CiudadesDropshippers, DropshippersProductos, MenosVendidos, type DetalleComercial } from "@/components/comercial-detalle";
-import { EditarGastosFijos, EditarMetas, EditarParametros, MarcarCierre } from "@/components/config-gerencia";
+import { EditarGastosFijos, EditarMetas, EditarMetasVenta, EditarParametros, EditarProduccion, MarcarCierre } from "@/components/config-gerencia";
 
 // 🧑‍💼 Tablero de gerencia (documento de cambios del 19 dic, fases 1 y 2 + metas):
 // - Un solo selector de periodo (por defecto este mes) para todos los bloques; cada cifra se compara con la misma
@@ -34,6 +38,10 @@ type Finanzas = {
   gastos_fijos: GastoFijo[];
 };
 type Serie = { nombre: string; datos: (number | null)[] };
+type Drop = { nombre: string; pedidos: number; valor: number; venta_neta: number; entregadas: number; devueltas: number; efectividad: number | null; pct_devolucion: number | null;
+  ultimo_pedido: string; primer_pedido: string; venta_mes_anterior: number; honestidad: string | null; cumple_precios: boolean | null };
+type Tendencias = { dias: string[]; venta: number[]; pedidos: number[]; series: Record<string, (number | null)[]> };
+const normNombre = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, "");
 
 const pctTxt = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? "—" : `${(v * 100).toFixed(1).replace(".", ",")} %`);
 const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
@@ -73,7 +81,7 @@ export default async function TableroGerenciaPage({ searchParams }: PageProps<"/
   const conservar: Record<string, string> = { ...(cuenta ? { c: cuenta } : {}), ...(per.id === "rango" ? { d: per.desde, h: per.hasta } : { p: per.id }) };
   const irA = (v: string) => `/tablero/gerencia?${new URLSearchParams({ ...conservar, v })}#listas`;
   const [{ ind: i, error: errorEffi }, { ind: ic, error: errorCmp }, { data: log }, { data: logPer }, { data: com }, { data: inf }, { data: met }, { data: cie },
-    { data: lxData }, { data: parData }, { data: finData }, { data: mesData }, { data: detData }] = cuenta
+    { data: lxData }, { data: parData }, { data: finData }, { data: mesData }, { data: detData }, { data: dropData }, { data: prodData }, { data: tenData }] = cuenta
     ? await Promise.all([
       indicadoresPeriodo(supabase, cuenta, per),
       indicadoresPeriodo(supabase, cuenta, { id: "rango", desde: cmp.desde, hasta: cmp.hasta }, "comparar"),
@@ -89,9 +97,13 @@ export default async function TableroGerenciaPage({ searchParams }: PageProps<"/
       // Punto de equilibrio: siempre contra la venta del mes en curso.
       per.id === "mes" ? Promise.resolve({ data: null }) : supabase.rpc("tablero_indicadores", { p_cuenta: cuenta, p_periodo: "mes" }),
       supabase.rpc("comercial_detalle", { p_cuenta: cuenta, p_desde: per.desde, p_hasta: per.hasta }),
+      supabase.rpc("gerencia_dropshippers", { p_cuenta: cuenta, p_desde: per.desde, p_hasta: per.hasta }),
+      supabase.rpc("produccion_leer", { p_cuenta: cuenta }),
+      supabase.rpc("gerencia_tendencias", { p_cuenta: cuenta }),
     ])
     : [{ ind: {} as Indicadores }, { ind: {} as Indicadores }, { data: null }, { data: null }, { data: null }, { data: null }, { data: null }, { data: null },
-      { data: null }, { data: null }, { data: null }, { data: null }, { data: null }];
+      { data: null }, { data: null }, { data: null }, { data: null }, { data: null }, { data: null }, { data: null }, { data: null }];
+  const abrir = typeof sp.abrir === "string" ? sp.abrir : null;
   const detalle = detData as DetalleComercial | null;
   const lx = lxData as LogisticaExtra | null;
   const parametros = (parData ?? {}) as Parametros;
@@ -192,6 +204,65 @@ export default async function TableroGerenciaPage({ searchParams }: PageProps<"/
   const diasInventario = costoDiario ? num(inv.valor_inventario) / costoDiario : null;
   const pend = lx ? pendientesHabiles(lx, metas) : null;
 
+  // ── Fase 4: venta del mes contra la meta de ese mes (R2, C2) y empaque (L6) ──
+  const metaVenta = parametros[claveMetaVenta(hoy)] ?? null;
+  const av = avanceVenta(ventasMes, metaVenta, hoy);
+  const luzVenta = luzDe("avance_venta", av.avance, metas);
+  const metasVenta = Object.fromEntries(Object.entries(parametros).filter(([k]) => k.startsWith("venta_meta_")).map(([k, v]) => [k.slice("venta_meta_".length), v]));
+  const empaque = lx ? productividadEmpaque(lx, parametros, metas) : null;
+  const luzCaja7 = i.tesoreria ? luzDe("caja_minima", proy[0]!.final, metas) : "gris";
+  const luzCobrar = luzDe("dias_cobrar", car.dso != null ? num(car.dso) : null, metas);
+
+  // ── Fase 5: dropshippers con calidad (C3), inactivos y nuevos del mes (C4) ──
+  const drops = ((dropData as { dropshippers?: Drop[] } | null)?.dropshippers ?? []);
+  // Costo unitario de cada producto (valor del stock ÷ stock) de las listas de inventario de Effi, para estimar el
+  // margen de contribución de cada dropshipper; las comisiones se reparten en proporción a la venta.
+  const listasInv = ["mas_vendidos", "menor_rotacion", "sin_rotacion"].flatMap((k) => ((i.inventario as Record<string, { filas?: FilaArticulo[] }> | undefined)?.[k]?.filas ?? []));
+  const costoU = new Map<string, number>();
+  for (const f of listasInv) if (num(f.stock_actual) > 0 && num(f.valor_stock) > 0) costoU.set(normNombre(f.nombre), num(f.valor_stock) / num(f.stock_actual));
+  const pctComision = ventas ? comisiones / ventas : 0;
+  const deudores = (i.cartera?.graficos?.deudores ?? {}) as { categorias?: string[]; valores?: number[] };
+  const saldoDe = (nombre: string) => { const k = (deudores.categorias ?? []).findIndex((c) => normNombre(c) === normNombre(nombre)); return k >= 0 ? num(deudores.valores?.[k]) : null; };
+  const filasDrop: FilaDropshipper[] = drops.filter((d) => d.pedidos > 0).map((d) => {
+    const prods = detalle?.dropshippers.find((x) => x.nombre === d.nombre)?.productos ?? [];
+    let v = 0, cto = 0;
+    for (const pr0 of prods) { const cu = costoU.get(normNombre(pr0.producto)); if (cu != null) { v += num(pr0.valor); cto += num(pr0.cantidad) * cu; } }
+    return { nombre: d.nombre, pedidos: d.pedidos, valor: d.valor, venta_neta: d.venta_neta, pct_devolucion: d.pct_devolucion, efectividad: d.efectividad,
+      saldo: saldoDe(d.nombre), margen: v > 0 ? 1 - cto / v - pctComision : null, honestidad: d.honestidad, cumple_precios: d.cumple_precios };
+  });
+  const diasInactivo = parametros.dias_inactivo ?? null;
+  const diasDesde = (iso: string) => Math.round((Date.parse(`${hoy}T12:00:00Z`) - Date.parse(`${iso}T12:00:00Z`)) / 86_400_000);
+  const inactivos = diasInactivo == null ? [] : drops.filter((d) => diasDesde(d.ultimo_pedido) > diasInactivo)
+    .map((d) => ({ nombre: d.nombre, ultimo_pedido: d.ultimo_pedido, venta_mes_anterior: d.venta_mes_anterior, dias: diasDesde(d.ultimo_pedido) }))
+    .sort((a, b) => b.venta_mes_anterior - a.venta_mes_anterior || a.dias - b.dias);
+  const nuevos = drops.filter((d) => d.primer_pedido >= mesActual).map((d) => ({ nombre: d.nombre, primer_pedido: d.primer_pedido, valor: d.valor }));
+  const metaNuevos = parametros.meta_dropshippers_nuevos ?? null;
+  // C6: referencias de temporada. La gerencia todavía no las define: la sección queda preparada y oculta.
+  const temporada: string[] = [];
+
+  // ── Fase 6: producción (PR1 a PR7) e inventario (I2, I3) ──
+  const prod = (prodData ?? { talleres: [], tarifas: [], insumos: [], cortes: [] }) as Produccion;
+  const cortesEst = estadoCortes(prod.cortes, hoy);
+  const talleres = resumenTalleres(prod, hoy);
+  const diasCorte = parametros.dias_corte ?? null, diasCiclo = parametros.dias_ciclo ?? null;
+  const sugeridos = diasCorte != null && diasCiclo != null ? cortesSugeridos(refs, diaMes, prod.cortes, diasCorte, diasCiclo) : [];
+  const atrasados = cortesEst.filter((x) => x.estado === "atrasado");
+  const atrasoMax = atrasados.reduce((a, x) => Math.max(a, x.atraso), 0);
+  const luzTaller = prod.cortes.length ? luzDe("taller_atraso", atrasoMax, metas) : "gris";
+  const luzRechazo = peorLuz(talleres.map((t) => luzDe("rechazo_taller", t.rechazo, metas)));
+  // I3: referencias sin venta hace N días o más (momento de hacer promoción).
+  const diasPromo = parametros.dias_promocion ?? null;
+  const vistos = new Set<string>();
+  const sinVenta = diasPromo == null ? [] : agruparReferencias(
+    [...((i.inventario as { menor_rotacion?: { filas?: FilaArticulo[] } } | undefined)?.menor_rotacion?.filas ?? []), ...(sinRot?.filas ?? [])]
+      .filter((f) => num(f.stock_actual) > 0 && !vistos.has(f.nombre) && vistos.add(f.nombre) && (!f.ultima_venta || diasDesde(f.ultima_venta.slice(0, 10)) >= diasPromo)), 1)
+    .map((r) => {
+      const ult = r.variantes.map((x) => x.ultima_venta?.slice(0, 10)).filter((x): x is string => !!x).sort().pop() ?? null;
+      return { ...r, ultima: ult, dias: ult ? diasDesde(ult) : null };
+    })
+    .sort((a, b) => (b.dias ?? 9999) - (a.dias ?? 9999) || b.valor_stock - a.valor_stock);
+  const luzSinVenta = diasPromo == null ? "gris" : sinVenta.length ? luzDe("sin_rotar", sinVenta[0]!.dias ?? 9999, metas) : "verde";
+
   // ── Prioridades: solo alertas del negocio; los errores de registro van a Calidad de la información ──
   const pr: Prioridad[] = [];
   const calidad: { texto: string; detalle?: string; href?: string; luz: "rojo" | "naranja" }[] = [];
@@ -228,6 +299,15 @@ export default async function TableroGerenciaPage({ searchParams }: PageProps<"/
   if (refsBajas.length) pr.push({ clave: "cobertura_top", luz: refsBajas.some((r) => r.stock <= 0) ? "rojo" : "naranja", area: "Producción", valor: refsBajas.length, texto: `${entero(refsBajas.length)} referencias top agotadas o con poca cobertura`, detalle: refsBajas.slice(0, 3).map((r) => r.nombre).join(", ") });
   const rojoCaja = metas.caja_minima?.rojo;
   if (rojoCaja != null && i.tesoreria && proy[0]!.final < rojoCaja) pr.push({ clave: "caja_7d", luz: "rojo", area: "Finanzas", pesos: rojoCaja - proy[0]!.final, texto: `La caja proyectada a 7 días (${$(proy[0]!.final)}) queda por debajo del mínimo` });
+  // Fase 6 (P-5, P47): cortes y entregas de talleres atrasados.
+  if (atrasados.length) pr.push({ clave: "cortes_atrasados", luz: luzTaller === "rojo" ? "rojo" : "naranja", area: "Producción", valor: atrasados.length,
+    texto: `${entero(atrasados.length)} cortes atrasados en taller (${entero(atrasados.reduce((a, x) => a + x.unidades, 0))} unidades); el más atrasado lleva ${atrasoMax} días`,
+    detalle: [...new Set(atrasados.map((x) => x.taller))].slice(0, 3).join(", "), href: `/tablero/gerencia?${new URLSearchParams({ ...conservar, abrir: "produccion" })}#produccion` });
+  const parar = parametros.rechazo_parar;
+  const paran = parar != null ? talleres.filter((t) => t.rechazo != null && t.rechazo * 100 >= parar) : [];
+  if (paran.length) pr.push({ clave: "rechazo_taller", luz: "rojo", area: "Producción", valor: paran.length, texto: `${entero(paran.length)} talleres con ${parar} % o más de rechazo: no enviarles más cortes`, detalle: paran.map((t) => t.nombre).join(", ") });
+  if (diasPromo != null && sinVenta.length) pr.push({ clave: "sin_venta", luz: luzSinVenta === "rojo" ? "rojo" : "naranja", area: "Comercial", valor: sinVenta.length, pesos: sinVenta.reduce((a, r) => a + r.valor_stock, 0),
+    texto: `${entero(sinVenta.length)} referencias sin venta hace ${diasPromo} días o más: hacer promoción con los dropshippers` });
   // Orden: por pesos comprometidos (de mayor a menor); las que no tienen valor en pesos van después, rojas primero.
   pr.sort((a, b) => (b.pesos ?? -1) - (a.pesos ?? -1) || (a.luz === b.luz ? 0 : a.luz === "rojo" ? -1 : 1));
   // Errores de registro: saldos negativos y cajas abiertas hace más de un día.
@@ -237,9 +317,43 @@ export default async function TableroGerenciaPage({ searchParams }: PageProps<"/
   if (cierreAtrasado) calidad.push({ luz: "rojo", texto: `El cierre contable de ${mesTxt(pendiente)} venció el ${Number(limite.slice(8, 10))} de ${mesTxt(limite)}`, detalle: "Contadora" });
   // Valor de ayer de cada prioridad (se guarda el de hoy al abrir el tablero).
   const { data: ayerData } = cuenta
-    ? await supabase.rpc("gerencia_registrar_prioridades", { p_cuenta: cuenta, p_valores: Object.fromEntries(pr.filter((p) => p.valor != null).map((p) => [p.clave, p.valor!])) })
+    ? await supabase.rpc("gerencia_registrar_prioridades", { p_cuenta: cuenta, p_valores: {
+        ...Object.fromEntries(pr.filter((p) => p.valor != null).map((p) => [p.clave, p.valor!])),
+        // Valores del día para la mini-línea de 7 días (G9).
+        ...Object.fromEntries(Object.entries({
+          t_caja_hoy: i.tesoreria ? saldoHoy : null, t_caja_7d: i.tesoreria ? proy[0]!.final : null, t_venta_mes: i.ventas ? ventasMes : null,
+          t_efectividad: efectividad, t_pendientes: lx ? lx.flujo.pendientes : null, t_cortes_atrasados: prod.cortes.length ? atrasados.length : null,
+        }).filter(([, x]) => x != null && Number.isFinite(x))),
+      } })
     : { data: null };
   const ayer = (ayerData ?? {}) as Record<string, number>;
+  const ten = tenData as Tendencias | null;
+  const serie = (k: string) => ten?.series?.[k];
+
+  // ── Fila de resumen (R1 a R5) y semáforo por área (R6) ──
+  const enlace = (id: string) => `/tablero/gerencia?${new URLSearchParams({ ...conservar, abrir: id })}#${id}`;
+  const horasTxt = (h: number) => (h < 48 ? `${Math.round(h)} h` : `${(h / 24).toFixed(1).replace(".", ",")} días`);
+  const resumen: ItemResumen[] = [
+    { clave: "caja", titulo: "Caja disponible hoy", valor: $(saldoHoy), luz: luzCaja7, sinDatos: !i.tesoreria, href: enlace("finanzas"), tendencia: serie("t_caja_hoy"),
+      detalle: <>A 7 días {$(proy[0]!.final)} · {textoMeta("caja_minima", metas, $)}</> },
+    { clave: "venta", titulo: "Venta del mes vs. meta", valor: av.pctMeta != null ? pctTxt(av.pctMeta) : $(ventasMes), luz: luzVenta, sinDatos: !i.ventas && !mesData, href: enlace("comercial"), tendencia: ten?.venta,
+      detalle: av.meta != null ? <>{$(ventasMes)} de {$(av.meta)} · esperado a hoy {pctTxt(av.pctEsperado)}</> : "Meta del mes sin definir" },
+    { clave: "pendientes", titulo: "Pendientes por despachar", valor: entero(lx?.flujo.pendientes), luz: pend?.luz ?? "gris", sinDatos: !lx, href: enlace("logistica"), tendencia: serie("t_pendientes"),
+      detalle: pend?.horas != null ? `El más viejo: ${horasTxt(pend.horas)} hábiles` : "No hay pendientes" },
+    { clave: "efectividad", titulo: "Efectividad de entrega", valor: pctTxt(efectividad), luz: luzEfect, sinDatos: efectividad == null, href: enlace("logistica"), tendencia: serie("t_efectividad"),
+      detalle: `${enPeriodo} · ${textoMeta("efectividad", metas, $)}` },
+    { clave: "cortes", titulo: "Cortes atrasados en taller", valor: entero(atrasados.length), luz: luzTaller, sinDatos: !prod.cortes.length, href: enlace("produccion"), tendencia: serie("t_cortes_atrasados"),
+      detalle: prod.cortes.length ? `${entero(atrasados.reduce((a, x) => a + x.unidades, 0))} unidades` : "Desde enero de 2027" },
+  ];
+  const motivo = (l: [string, Luz][]) => l.filter(([, x]) => x === "rojo").map(([t]) => t).concat(l.filter(([, x]) => x === "naranja").map(([t]) => t)).slice(0, 2).join(" · ") || undefined;
+  const ficha = (area: string, emoji: string, id: string, l: [string, Luz][]): FichaArea => ({ area, emoji, href: enlace(id), luz: peorLuz(l.map((x) => x[1])), motivo: motivo(l) });
+  const fichas: FichaArea[] = [
+    ficha("Finanzas", "💰", "finanzas", [["Caja a 7 días", luzCaja7], ["Margen bruto", luzDe("margen_bruto", margenBruto, metas)], ["Margen de contribución", luzDe("margen_contribucion", margenContrib, metas)], ["Cartera vencida", luzCartera], ["Días para cobrar", luzCobrar]]),
+    ficha("Comercial", "📊", "comercial", [["Venta vs. meta", luzVenta], ["Concentración", luzDe("concentracion", top5, metas)], ["Sin venta", luzSinVenta]]),
+    ficha("Logística", "🚚", "logistica", [["Efectividad", luzEfect], ["Pendientes", pend?.luz ?? "gris"], ["Empaque", empaque?.luz ?? "gris"], ...(l ? [["Guías sin movimiento", l.n_quietas > 0 ? "rojo" : "verde"] as [string, Luz]] : [])]),
+    ficha("Producción", "🧵", "produccion", [["Cortes atrasados", luzTaller], ["Rechazo", luzRechazo], ["Cobertura", refsBajas.length ? (refsBajas.some((r) => r.stock <= 0) ? "rojo" : "naranja") : refsTop.length ? "verde" : "gris"]]),
+    ficha("Administración", "🧾", "calidad", [["Cierre contable", cierreAtrasado ? "rojo" : cierre ? "verde" : "gris"], ["Registro en Effi", calidad.some((x) => x.luz === "rojo") ? "rojo" : calidad.length ? "naranja" : "verde"]]),
+  ];
   const fmtValor = (k: string, x: number) => (k === "cartera_vencida" || k === "efectividad" || k === "ventas_abajo" ? pctTxt(Math.abs(x)) : entero(x));
   const MAX = 7;
 
@@ -267,6 +381,9 @@ export default async function TableroGerenciaPage({ searchParams }: PageProps<"/
       {!cuenta ? <SinCuenta /> : (
         <>
           {sync}
+          {/* Fila de resumen y semáforo por área: el estado de la empresa en 10 segundos */}
+          <FilaResumen items={resumen} />
+          <FichasArea fichas={fichas} />
           {/* Prioridades: solo negocio, por impacto en pesos, máximo 7 */}
           <section className={`card p-4 sm:p-5 border-l-4 ${pr.some((p) => p.luz === "rojo") ? "border-l-red" : pr.length ? "border-l-amber" : "border-l-green"}`}>
             <h2 className="font-display text-lg font-semibold">🎯 Prioridades de hoy</h2>
@@ -283,10 +400,10 @@ export default async function TableroGerenciaPage({ searchParams }: PageProps<"/
             )}
           </section>
 
-          <Seccion titulo="💰 Financiero y contable" resumen={i.ventas ? `Ventas sin IVA ${$(ventas)} · margen ${pctTxt(margenBruto)} · caja a 7 días ${$(proy[0]!.final)}` : "Llega en la próxima actualización"}>
+          <Seccion id="finanzas" abierta={abrir === "finanzas"} titulo="💰 Financiero y contable" resumen={i.ventas ? `Ventas sin IVA ${$(ventas)} · margen ${pctTxt(margenBruto)} · caja a 7 días ${$(proy[0]!.final)}` : "Llega en la próxima actualización"}>
             <Grilla>
               <Tarjeta titulo={`Ventas ${delPer} · sin IVA`} valor={$(ventas)} luz="gris" sinDatos={!i.ventas}
-                nota={hayCmp ? <Delta v={cambioVentas} vs={vsTxt} /> : "Sin comparación"}
+                nota={<>{hayCmp ? <Delta v={cambioVentas} vs={vsTxt} /> : "Sin comparación"} <span className="ml-1 align-middle"><MiniLinea datos={ten?.venta} titulo="Venta por día" /></span></>}
                 info={<Def f="Subtotal de facturas y remisiones de venta (sin IVA, ya con descuentos), a precio de venta de la empresa. La comparación usa los mismos días del periodo anterior equivalente." fuente="Effi, indicador de ventas" hora={i.ventas?._actualizado} />} />
               <Tarjeta titulo="Margen bruto" valor={pctTxt(margenBruto)} luz={luzDe("margen_bruto", margenBruto, metas)} meta={textoMeta("margen_bruto", metas, $)} sinDatos={!i.ventas}
                 nota={`Costo de lo vendido ${$(costo)}`}
@@ -303,7 +420,7 @@ export default async function TableroGerenciaPage({ searchParams }: PageProps<"/
                 info={<Def f="Gastos fijos del mes ÷ margen de contribución %. Los gastos fijos los registra gerencia en esta página; no vienen de Effi." fuente="Effi Connect (gastos fijos) y Effi (ventas)" />} />
               {proy.map((x) => (
                 <Tarjeta key={x.dias} titulo={`Caja proyectada a ${x.dias} días`} valor={$(x.final)} sinDatos={!i.tesoreria}
-                  luz={luzDe("caja_minima", x.final, metas)} meta={textoMeta("caja_minima", metas, $)}
+                  luz={luzDe("caja_minima", x.final, metas)} meta={<>{textoMeta("caja_minima", metas, $)}{x.dias === 7 && <span className="ml-2 text-muted"><MiniLinea datos={serie("t_caja_7d")} titulo="Caja a 7 días" /></span>}</>}
                   nota={x.falta.length ? `Incompleto: falta ${x.falta.join(", ")}` : `Hoy ${$(x.saldo)} + entra ${$(x.entradas.reduce((a, y) => a + y.valor, 0))} − sale ${$(x.salidas.reduce((a, y) => a + y.valor, 0))}`}
                   info={<div className="space-y-1"><p><b>Cómo se calcula:</b> saldo de bancos, cajas y wallet de hoy + lo que entra − lo que sale en {x.dias} días:</p>
                     <ul className="list-disc pl-4">{[...x.entradas.map((y) => `+ ${y.concepto}: ${$(y.valor)}`), ...x.salidas.map((y) => `− ${y.concepto}: ${$(y.valor)}`)].map((t) => <li key={t}>{t}</li>)}</ul>
@@ -345,15 +462,19 @@ export default async function TableroGerenciaPage({ searchParams }: PageProps<"/
             <FlujoDesglose i={i} $={$} />
           </Seccion>
 
-          <Seccion id="logistica" titulo="🚚 Logística" abierta={verLogistica} resumen={l ? `${entero(tot.g)} guías ${delPer} · efectividad ${pctTxt(efectividad)} · ${entero(l.n_rezagadas)} rezagadas` : undefined}>
+          <Seccion id="logistica" titulo="🚚 Logística" abierta={verLogistica || abrir === "logistica"} resumen={l ? `${entero(tot.g)} guías ${delPer} · efectividad ${pctTxt(efectividad)} · ${entero(l.n_rezagadas)} rezagadas` : undefined}>
             {lp ? (
               <VistaLogistica d={lp} informe={inf as InformeDuplicados | null} cuenta={cuenta} modo="consulta" ruta="/tablero/gerencia"
                 conservar={conservar} vista={vista} orden={orden} rezago={1} quieta={5} dd={dd} textoPeriodo={enPeriodo} metas={metas} extra={lx} parametros={parametros} />
             ) : <p className="text-sm text-muted">No se pudo cargar la logística.</p>}
           </Seccion>
 
-          <Seccion titulo="📊 Comercial" resumen={i.ventas || rm ? `${entero(rm?.pedidos)} pedidos · ${rm?.prendas != null ? `${entero(rm.prendas)} prendas · ` : ""}ticket sin IVA ${ticketRem != null ? $(ticketRem) : "—"}${top5 != null ? ` · top 5 dropshippers ${pctTxt(top5)}` : ""}` : undefined}>
+          <Seccion id="comercial" abierta={abrir === "comercial"} titulo="📊 Comercial" resumen={i.ventas || rm ? `${entero(rm?.pedidos)} pedidos · ${rm?.prendas != null ? `${entero(rm.prendas)} prendas · ` : ""}ticket sin IVA ${ticketRem != null ? $(ticketRem) : "—"}${top5 != null ? ` · top 5 dropshippers ${pctTxt(top5)}` : ""}` : undefined}>
+            {i.ventas && <BarraMeta venta={ventasMes} meta={av.meta} pctEsperado={av.pctEsperado} luz={luzVenta} $={$} />}
             <Grilla>
+              <Tarjeta titulo="Venta del mes vs. lo esperado" valor={pctTxt(av.avance)} luz={luzVenta} meta={textoMeta("avance_venta", metas, $)} sinDatos={!i.ventas && !mesData}
+                nota={av.meta != null ? `Llevamos ${$(ventasMes)} · esperado a hoy ${$(av.esperado)} · meta del mes ${$(av.meta)}` : "Meta de venta del mes sin definir"}
+                info={<Def f="Venta del mes sin IVA ÷ (meta del mes × días transcurridos ÷ días del mes). Rojo por debajo del umbral de la meta (por ejemplo 80 % de lo esperado)." fuente="Effi (ventas del mes) y la meta de venta del mes registrada en esta página" hora={i.ventas?._actualizado} />} />
               <Tarjeta titulo="Pedidos (remisiones)" valor={entero(rm?.pedidos)} luz="gris" sinDatos={!rm?.cargadas}
                 nota={`${entero(v.documentos)} documentos de venta en Effi (facturas + remisiones)`}
                 info={<Def f="Remisiones de venta vigentes creadas en el periodo: cada pedido es una remisión." fuente="Remisiones de Effi en el panel" />} />
@@ -375,11 +496,26 @@ export default async function TableroGerenciaPage({ searchParams }: PageProps<"/
                 <CiudadesDropshippers d={detalle} $={$} textoPeriodo={enPeriodo} />
               </div>
             )}
+            {filasDrop.length > 0 && (
+              <div className="card p-4">
+                <p className="font-display font-semibold">Dropshippers con calidad · {enPeriodo}</p>
+                <p className="mb-2 text-xs text-muted">Venta = remisiones sin IVA; venta neta = la de las guías entregadas (las devueltas no son venta). Efectividad y devolución sobre guías cerradas. Saldo que debe: de los mayores deudores que entrega Effi (con IVA). Margen de contribución estimado con el costo de los productos que aparecen en las listas de inventario de Effi, menos las comisiones en proporción. Honestidad de la publicación y precios: los califica la gerente.</p>
+                <TablaDropshippers filas={filasDrop} cuenta={cuenta} rojoDevolucion={metas.devol_dropshipper?.rojo ?? null} />
+              </div>
+            )}
+            <DropshippersActividad inactivos={inactivos} nuevos={nuevos} diasInactivo={diasInactivo} metaNuevos={metaNuevos} $={$} />
+            {temporada.length > 0 && <p className="text-xs text-muted">Referencias de temporada: {temporada.join(", ")}</p>}
             <ProductosPorReferencia refs={refsTop} dias={diaMes} metas={metas} $={$} />
             <MenosVendidos filas={((i.inventario as { menor_rotacion?: { filas?: FilaArticulo[] } } | undefined)?.menor_rotacion?.filas ?? [])} total={(i.inventario as { menor_rotacion?: { total?: number } } | undefined)?.menor_rotacion?.total} $={$} />
           </Seccion>
 
-          <Seccion titulo="📦 Inventario" resumen={i.inventario ? `${$(inv.valor_inventario)} a costo · ${diasInventario != null ? `${entero(Math.round(diasInventario))} días de inventario` : "rotación sin datos"} · ${entero(inv.sin_rotacion_90)} sin rotar 90 días` : undefined}>
+          <Seccion id="produccion" abierta={abrir === "produccion"} titulo="🧵 Producción" resumen={prod.cortes.length ? `${entero(cortesEst.filter((x) => x.estado !== "recibido").length)} cortes en taller · ${entero(atrasados.length)} atrasados · ${entero(sugeridos.length)} referencias para cortar` : "Muestra datos desde enero de 2027 (registro de envíos a talleres)"}>
+            <BloqueProduccion p={prod} cortes={cortesEst} talleres={talleres} sugeridos={sugeridos} cuenta={cuenta} hoy={hoy} metas={metas}
+              plazo={parametros.plazo_taller ?? null} diasCiclo={diasCiclo} diasCorte={diasCorte} rechazoParar={parametros.rechazo_parar ?? null}
+              referencias={[...new Set([...prod.tarifas.map((t) => t.referencia), ...refs.map((r) => r.nombre)])]} $={$} />
+          </Seccion>
+
+          <Seccion id="inventario" abierta={abrir === "inventario"} titulo="📦 Inventario" resumen={i.inventario ? `${$(inv.valor_inventario)} a costo · ${diasInventario != null ? `${entero(Math.round(diasInventario))} días de inventario` : "rotación sin datos"} · ${entero(inv.sin_rotacion_90)} sin rotar 90 días` : undefined}>
             <div>
               <p className="mb-2 text-xs text-muted">Inventario por etapa, en orden. Por ahora Effi solo entrega el producto terminado; las demás etapas se llenan cuando se registren en Effi (órdenes de producción y envíos a talleres).</p>
               <div className="grid gap-3 grid-cols-2 lg:grid-cols-5">
@@ -394,10 +530,22 @@ export default async function TableroGerenciaPage({ searchParams }: PageProps<"/
               <Tarjeta titulo="Días de inventario" valor={diasInventario != null ? `${entero(Math.round(diasInventario))} días` : "—"} luz="gris" sinDatos={!i.inventario || !costoDiario}
                 nota={costoDiario ? `Costo vendido por día ${$(costoDiario)} (este mes)` : undefined}
                 info={<Def f="Inventario a costo ÷ costo de lo vendido diario promedio del mes en curso." fuente="Effi, indicadores de inventario y ventas" hora={i.inventario?._actualizado} />} />
+              <Tarjeta titulo={`Sin venta en ${diasPromo ?? "—"} días o más`} valor={entero(sinVenta.length)} luz={luzSinVenta} meta={textoMeta("sin_rotar", metas, $)} sinDatos={!i.inventario || diasPromo == null}
+                nota={sinVenta.length ? `${$(sinVenta.reduce((a, r) => a + r.valor_stock, 0))} a costo · la más quieta: ${sinVenta[0]!.nombre}${sinVenta[0]!.dias != null ? ` (${entero(sinVenta[0]!.dias)} días)` : ""}` : "Momento de hacer promoción con los dropshippers"}
+                info={<Def f="Referencias con stock cuya última venta fue hace los días definidos o más (de las listas de menor rotación y sin rotación de Effi). El semáforo mira la referencia más quieta." fuente="Effi, indicador de inventario" hora={i.inventario?._actualizado} />} />
               <Tarjeta titulo="Sin rotación (90 días)" valor={entero(sinRot?.total ?? inv.sin_rotacion_90)} luz={num(sinRot?.total ?? inv.sin_rotacion_90) > 0 ? "naranja" : "verde"} sinDatos={!i.inventario}
                 nota={`${$(sinRotValor)} a costo${num(sinRot?.total) > (sinRot?.filas?.length ?? 0) ? ` (de los ${entero(sinRot?.filas?.length)} con más valor)` : ""}`}
                 info={<Def f="Artículos con existencias y sin ventas en los últimos 90 días, con su valor a costo." fuente="Effi, indicador de inventario" hora={i.inventario?._actualizado} />} />
             </Grilla>
+            <ProductoTerminado refs={refs} metas={metas} diasCorte={diasCorte} dias={diaMes} />
+            {sinVenta.length > 0 && (
+              <details className="rounded-xl border border-line p-3">
+                <summary className="cursor-pointer text-sm font-semibold">Referencias sin venta en {diasPromo} días o más: {entero(sinVenta.length)}</summary>
+                <ul className="mt-2 divide-y divide-line text-xs">
+                  {sinVenta.map((r) => <li key={r.clave} className="flex flex-wrap justify-between gap-2 py-1"><span>{r.nombre} <span className="text-muted">· {r.ultima ? `última venta ${r.ultima}` : "sin ventas registradas"}</span></span><span className="num">{entero(r.stock)} und · {$(r.valor_stock)}</span></li>)}
+                </ul>
+              </details>
+            )}
             {sinRotRefs.length > 0 && (
               <details className="rounded-xl border border-line p-3">
                 <summary className="cursor-pointer text-sm font-semibold">Referencias sin rotación: {entero(sinRotRefs.length)}</summary>
@@ -408,7 +556,7 @@ export default async function TableroGerenciaPage({ searchParams }: PageProps<"/
             )}
           </Seccion>
 
-          <Seccion titulo="🧾 Calidad de la información" abierta={calidad.length > 0} resumen={calidad.length ? `${calidad.length} por corregir en Effi · Coordinadora administrativa y contadora` : "Sin errores de registro"}>
+          <Seccion id="calidad" titulo="🧾 Calidad de la información" abierta={calidad.length > 0 || abrir === "calidad"} resumen={calidad.length ? `${calidad.length} por corregir en Effi · Coordinadora administrativa y contadora` : "Sin errores de registro"}>
             {calidad.length ? (
               <ul className="divide-y divide-line">
                 {calidad.map((p, k) => (
@@ -427,10 +575,16 @@ export default async function TableroGerenciaPage({ searchParams }: PageProps<"/
 
           <Seccion titulo="⚙️ Metas de los semáforos">
             <EditarMetas cuenta={cuenta} metas={metas} />
+            <div className="border-t border-line pt-3"><p className="mb-1 text-xs font-semibold">Meta de venta por mes</p><EditarMetasVenta cuenta={cuenta} metas={metasVenta} /></div>
           </Seccion>
           <Seccion titulo="⚙️ Gastos fijos y valores de operación" resumen={fijosMes ? `Gastos fijos del mes ${$(fijosMes)}` : "Sin gastos fijos registrados"}>
             <EditarGastosFijos cuenta={cuenta} gastos={gastosFijos} />
             <div className="border-t border-line pt-3"><EditarParametros cuenta={cuenta} parametros={parametros} /></div>
+          </Seccion>
+          <Seccion titulo="⚙️ Producción: talleres, tarifas e insumos" resumen={`${entero(prod.talleres.length)} talleres · ${entero(prod.tarifas.length)} tarifas · ${entero(prod.insumos.length)} insumos`}>
+            <EditarProduccion cuenta={cuenta} tipo="talleres" talleres={prod.talleres} />
+            <div className="border-t border-line pt-3"><EditarProduccion cuenta={cuenta} tipo="tarifas" tarifas={prod.tarifas} /></div>
+            <div className="border-t border-line pt-3"><EditarProduccion cuenta={cuenta} tipo="insumos" insumos={prod.insumos} /></div>
           </Seccion>
         </>
       )}

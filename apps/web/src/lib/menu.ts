@@ -13,6 +13,7 @@ export type ItemMenu = {
   soloSocios?: boolean; // solo el dueño y los socios (no empleados ni proveedores, aunque tengan el módulo)
   soloProveeduria?: boolean; // solo si el usuario ve alguna empresa de proveeduría
   noProveeduria?: boolean; // oculto para socios y trabajadores que solo ven proveeduría (el dueño lo ve igual)
+  nuncaProveeduria?: boolean; // oculto para todos, también el dueño, cuando solo hay empresas de proveeduría
   modulo?: ModuloId;
   exacto?: boolean; // se marca activo solo en esa dirección exacta (no en las que cuelgan de ella)
 };
@@ -30,7 +31,7 @@ export const MENU_PRINCIPAL: ItemMenu[] = [
   { href: "/agente", label: "Agente", emoji: "🤖", estado: "vivo", modulo: "automatizacion" },
   { href: "/proveeduria", label: "Proveeduría", emoji: "🏭", estado: "vivo", modulo: "proveeduria", soloProveeduria: true },
   { href: "/global", label: "Global", emoji: "🌎", estado: "vivo", modulo: "global" },
-  { href: "/publicidad", label: "Publicidad", emoji: "📢", estado: "vivo", modulo: "resumen", noProveeduria: true, soloSocios: true },
+  { href: "/publicidad", label: "Publicidad", emoji: "📢", estado: "vivo", modulo: "resumen", noProveeduria: true, nuncaProveeduria: true, soloSocios: true },
   { href: "/sin-liquidar", label: "Guías sin liquidar", emoji: "⏳", estado: "vivo", modulo: "dinero" },
   { href: "/pedidos", label: "Pedidos", emoji: "📦", estado: "vivo", soloOwner: true },
   { href: "/conciliacion", label: "Conciliación", emoji: "🏦", estado: "vivo", soloOwner: true },

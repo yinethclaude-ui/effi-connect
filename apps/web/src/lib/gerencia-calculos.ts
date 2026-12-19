@@ -70,7 +70,7 @@ export function pagosProgramados(gastos: GastoFijo[], hoy: string, n: number): {
 }
 
 // ───────── Productos por referencia ─────────
-// "Vestido Dianne Talla  L BLANCO" → referencia "Vestido Dianne", variante "L Blanco". Sin la palabra "talla", el
+// "Vestido Uno Talla  L BLANCO" → referencia "Vestido Uno", variante "L Blanco". Sin la palabra "talla", el
 // nombre completo es la referencia.
 const titulo = (s: string) => s.toLowerCase().replace(/(^|\s)\S/g, (x) => x.toUpperCase());
 export function referenciaDe(nombre: string): { clave: string; nombre: string; variante: string } {
@@ -137,3 +137,35 @@ export function leerGastosFijos(texto: string): { gastos: { concepto: string; mo
   return { gastos };
 }
 
+
+// Número escrito a la colombiana: "1.234.567", "$ 1.234.567", "12,5". Vacío → null; inválido → NaN.
+export function leerNumero(texto: string): number | null {
+  const t = texto.replace(/\s|\$/g, "");
+  if (!t) return null;
+  return Number(t.replace(/\./g, "").replace(",", "."));
+}
+
+// ───────── Venta del mes contra la meta (R2, C2) ─────────
+// Esperado a la fecha = meta × días transcurridos ÷ días del mes (hoy cuenta como día transcurrido).
+// Avance = venta ÷ esperado; el semáforo lo da la meta "avance_venta" (por ejemplo verde 100 %, rojo 80 %).
+export function avanceVenta(venta: number, meta: number | null | undefined, hoy: string) {
+  const dias = ultimoDia(Number(hoy.slice(0, 4)), Number(hoy.slice(5, 7))), dia = Number(hoy.slice(8, 10));
+  if (meta == null || !(meta > 0)) return { meta: null, esperado: null, pctMeta: null, pctEsperado: dia / dias, avance: null };
+  const esperado = (meta * dia) / dias;
+  return { meta, esperado, pctMeta: venta / meta, pctEsperado: dia / dias, avance: venta / esperado };
+}
+
+// Metas de venta por mes, una por línea: "2027-01; 1.000.000" (también "12/2026"). Devuelve { "2026-12": valor }.
+export function leerMetasVenta(texto: string): { metas: Record<string, number>; error?: string } {
+  const metas: Record<string, number> = {};
+  for (const [k, linea] of texto.split(/\r?\n/).entries()) {
+    if (!linea.trim()) continue;
+    const [mes = "", valor = ""] = linea.split(";").map((x) => x.trim());
+    const m1 = mes.match(/^(\d{4})-(\d{1,2})$/), m2 = mes.match(/^(\d{1,2})\/(\d{4})$/);
+    const anio = m1?.[1] ?? m2?.[2], nm = Number(m1?.[2] ?? m2?.[1]);
+    const v = leerNumero(valor);
+    if (!anio || !(nm >= 1 && nm <= 12) || v == null || Number.isNaN(v) || v < 0) return { metas, error: `Línea ${k + 1}: escribe “AAAA-MM; meta sin IVA”, por ejemplo “2027-01; 1.000.000”.` };
+    metas[`${anio}-${String(nm).padStart(2, "0")}`] = v;
+  }
+  return { metas };
+}

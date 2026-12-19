@@ -1179,6 +1179,61 @@ describe('migraciones de Supabase', () => {
       expect(f.remisiones).toMatchObject({ pedidos: 2, prendas: 3 });
       expect(await q(lo, "select public.gerencia_finanzas('T_F3', now()::date, now()::date) as r")).toBeNull();
     });
+
+    it('cortes de pedidos: lunes a viernes 7:30 y 1:30; sábado 7:30 y 10:30; domingo pasa al lunes', async () => {
+      const corte = (ts: string) => q<string>(ge, `select to_char(public.logistica_corte_en('${ts}'::timestamptz, -300), 'Dy HH24:MI') as r`);
+      expect(await corte('2026-12-18 12:00:00+00')).toBe('Fri 07:30'); // viernes 7:00 a. m.
+      expect(await corte('2026-12-18 15:00:00+00')).toBe('Fri 13:30'); // viernes 10:00 a. m.
+      expect(await corte('2026-12-18 20:00:00+00')).toBe('Sat 07:30'); // viernes 3:00 p. m.
+      expect(await corte('2026-12-19 14:00:00+00')).toBe('Sat 10:30'); // sábado 9:00 a. m.
+      expect(await corte('2026-12-19 16:00:00+00')).toBe('Mon 07:30'); // sábado 11:00 a. m.
+      expect(await corte('2026-12-20 16:00:00+00')).toBe('Mon 07:30'); // domingo
+      const x = await q<Record<string, any>>(lo, "select public.tablero_logistica_extra('T_F3') as r");
+      expect(Object.keys(x.flujo.por_corte)).toContain('siguiente');
+      expect(Array.isArray(x.flujo.cortes_hoy) || x.flujo.cortes_hoy === null).toBe(true);
+      expect(typeof x.despachadas_mes).toBe('number');
+    });
+
+    it('dropshippers: venta neta entregada, devoluciones, último pedido y calificación de la gerente', async () => {
+      const desde = "(now() - interval '30 days')::date", hasta = "(now() + interval '1 day')::date";
+      await expect(q(lo, "select public.gerencia_dropshipper_calidad_guardar('T_F3', 'Drop A', 'verde', true) as r")).rejects.toThrow();
+      await expect(q(ge, "select public.gerencia_dropshipper_calidad_guardar('T_F3', 'Drop A', 'azul', true) as r")).rejects.toThrow();
+      expect(await q(ge, "select public.gerencia_dropshipper_calidad_guardar('T_F3', 'Drop A', 'amarillo', false) as r")).toBe(true);
+      const d = await q<Record<string, any>>(ge, `select public.gerencia_dropshippers('T_F3', ${desde}, ${hasta}) as r`);
+      expect(d.dropshippers[0]).toMatchObject({ nombre: 'Drop A', pedidos: 2, valor: 150000, venta_neta: 0, devueltas: 1, pct_devolucion: 1, honestidad: 'amarillo', cumple_precios: false });
+      expect(d.dropshippers[0].ultimo_pedido).toBe(d.hoy);
+      expect(await q(ge, "select public.gerencia_dropshipper_calidad_guardar('T_F3', 'Drop A', null, null) as r")).toBe(false);
+      expect(await q(lo, `select public.gerencia_dropshippers('T_F3', ${desde}, ${hasta}) as r`)).toBeNull();
+    });
+
+    it('producción: talleres, tarifas e insumos se reemplazan; cortes con recepción; solo gerencia', async () => {
+      await expect(q(lo, `select public.produccion_config_guardar('T_F3', 'talleres', '[{"nombre":"Taller 1","capacidad_semana":10}]'::jsonb) as r`)).rejects.toThrow();
+      expect(await q(ge, `select public.produccion_config_guardar('T_F3', 'talleres', '[{"nombre":"Taller 1","capacidad_semana":10},{"nombre":"Taller 2","capacidad_semana":5,"capacidad_nueva":8,"capacidad_desde":"2027-01-01"},{"nombre":" "}]'::jsonb) as r`)).toBe(2);
+      expect(await q(ge, `select public.produccion_config_guardar('T_F3', 'tarifas', '[{"referencia":"Vestido","tarifa":1000}]'::jsonb) as r`)).toBe(1);
+      expect(await q(ge, `select public.produccion_config_guardar('T_F3', 'insumos', '[{"insumo":"Botones","unidad":"und","minimo":100,"disponible":50,"por_prenda":4}]'::jsonb) as r`)).toBe(1);
+      await expect(q(ge, `select public.produccion_config_guardar('T_F3', 'otra', '[]'::jsonb) as r`)).rejects.toThrow();
+      const id = await q<number>(ge, `select public.produccion_corte_guardar('T_F3', '{"taller":"Taller 1","referencia":"Vestido","unidades":20,"enviado":"2026-12-01","prometido":"2026-12-08"}'::jsonb) as r`);
+      await expect(q(ge, `select public.produccion_corte_guardar('T_F3', '{"id":${id},"recibidas":5,"rechazadas":6,"recibido":"2026-12-09"}'::jsonb) as r`)).rejects.toThrow();
+      await q(ge, `select public.produccion_corte_guardar('T_F3', '{"id":${id},"recibidas":20,"rechazadas":1,"recibido":"2026-12-09"}'::jsonb) as r`);
+      const p = await q<Record<string, any>>(ge, "select public.produccion_leer('T_F3') as r");
+      expect(p.talleres.map((t: { nombre: string }) => t.nombre)).toEqual(['Taller 1', 'Taller 2']);
+      expect(p.talleres[1]).toMatchObject({ capacidad_nueva: 8, capacidad_desde: '2027-01-01' });
+      expect(p.insumos[0]).toMatchObject({ insumo: 'Botones', minimo: 100, disponible: 50, por_prenda: 4 });
+      expect(p.cortes[0]).toMatchObject({ taller: 'Taller 1', unidades: 20, recibidas: 20, rechazadas: 1, recibido: '2026-12-09' });
+      await q(ge, `select public.produccion_corte_guardar('T_F3', '{"id":${id},"borrar":true}'::jsonb) as r`);
+      expect((await q<Record<string, any>>(ge, "select public.produccion_leer('T_F3') as r")).cortes).toEqual([]);
+      expect(await q(lo, "select public.produccion_leer('T_F3') as r")).toBeNull();
+    });
+
+    it('tendencias: 7 días de venta por remisiones y los valores guardados cada día', async () => {
+      await q(ge, `select public.gerencia_registrar_prioridades('T_F3', '{"t_caja": 123}'::jsonb) as r`);
+      const t = await q<Record<string, any>>(ge, "select public.gerencia_tendencias('T_F3') as r");
+      expect(t.dias).toHaveLength(7);
+      expect(t.venta).toHaveLength(7);
+      expect(t.series.t_caja[6]).toBe(123);
+      expect(t.venta.reduce((a: number, x: number) => a + x, 0)).toBeGreaterThanOrEqual(150000);
+      expect(await q(lo, "select public.gerencia_tendencias('T_F3') as r")).toBeNull();
+    });
   });
 
   describe('logística: reglas de proveedor dropshipping', () => {
