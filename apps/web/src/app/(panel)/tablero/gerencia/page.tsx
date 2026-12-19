@@ -8,9 +8,10 @@ import { dinero, entero, fechaHora, haceCuanto } from "@/lib/formato";
 import { luzDe, textoMeta, type Metas, type Parametros } from "@/lib/metas";
 import { agruparReferencias, cajaProyectada, pagosProgramados, type FilaArticulo, type GastoFijo } from "@/lib/gerencia-calculos";
 import { pendientesHabiles, type LogisticaExtra } from "@/components/logistica-extra";
-import { CabeceraTablero, Delta, Ranking, SinCuenta, Tarjeta } from "@/components/tableros";
+import { CabeceraTablero, Delta, SinCuenta, Tarjeta } from "@/components/tableros";
 import type { DatosLogistica } from "@/components/listas-logistica";
 import { VistaLogistica, leerVista, type InformeDuplicados } from "@/components/vista-logistica";
+import { CiudadesDropshippers, DropshippersProductos, MenosVendidos, type DetalleComercial } from "@/components/comercial-detalle";
 import { EditarGastosFijos, EditarMetas, EditarParametros, MarcarCierre } from "@/components/config-gerencia";
 
 // 🧑‍💼 Tablero de gerencia (documento de cambios del 19 dic, fases 1 y 2 + metas):
@@ -72,7 +73,7 @@ export default async function TableroGerenciaPage({ searchParams }: PageProps<"/
   const conservar: Record<string, string> = { ...(cuenta ? { c: cuenta } : {}), ...(per.id === "rango" ? { d: per.desde, h: per.hasta } : { p: per.id }) };
   const irA = (v: string) => `/tablero/gerencia?${new URLSearchParams({ ...conservar, v })}#listas`;
   const [{ ind: i, error: errorEffi }, { ind: ic, error: errorCmp }, { data: log }, { data: logPer }, { data: com }, { data: inf }, { data: met }, { data: cie },
-    { data: lxData }, { data: parData }, { data: finData }, { data: mesData }] = cuenta
+    { data: lxData }, { data: parData }, { data: finData }, { data: mesData }, { data: detData }] = cuenta
     ? await Promise.all([
       indicadoresPeriodo(supabase, cuenta, per),
       indicadoresPeriodo(supabase, cuenta, { id: "rango", desde: cmp.desde, hasta: cmp.hasta }, "comparar"),
@@ -87,9 +88,11 @@ export default async function TableroGerenciaPage({ searchParams }: PageProps<"/
       supabase.rpc("gerencia_finanzas", { p_cuenta: cuenta, p_desde: per.desde, p_hasta: per.hasta }),
       // Punto de equilibrio: siempre contra la venta del mes en curso.
       per.id === "mes" ? Promise.resolve({ data: null }) : supabase.rpc("tablero_indicadores", { p_cuenta: cuenta, p_periodo: "mes" }),
+      supabase.rpc("comercial_detalle", { p_cuenta: cuenta, p_desde: per.desde, p_hasta: per.hasta }),
     ])
     : [{ ind: {} as Indicadores }, { ind: {} as Indicadores }, { data: null }, { data: null }, { data: null }, { data: null }, { data: null }, { data: null },
-      { data: null }, { data: null }, { data: null }, { data: null }];
+      { data: null }, { data: null }, { data: null }, { data: null }, { data: null }];
+  const detalle = detData as DetalleComercial | null;
   const lx = lxData as LogisticaExtra | null;
   const parametros = (parData ?? {}) as Parametros;
   const fin = finData as Finanzas | null;
@@ -366,10 +369,14 @@ export default async function TableroGerenciaPage({ searchParams }: PageProps<"/
                 nota="Venta de los 5 dropshippers más grandes"
                 info={<Def f="Suma de las remisiones de los 5 dropshippers que más compran ÷ total de remisiones del periodo." fuente="Remisiones de Effi en el panel" />} />
             </Grilla>
-            <div className="grid gap-3 lg:grid-cols-2">
-              {c?.remisiones_cargadas && <Ranking titulo={`Dropshippers ${delPer}`} filas={c.dropshippers.slice(0, 5).map((d) => ({ nombre: d.nombre, valor: num(d.total), nota: `${entero(d.remisiones)} rem.` }))} fmt={$} color="var(--green)" />}
-            </div>
+            {c?.remisiones_cargadas && detalle && (
+              <div className="grid gap-3 lg:grid-cols-2">
+                <DropshippersProductos d={detalle} $={$} textoPeriodo={enPeriodo} />
+                <CiudadesDropshippers d={detalle} $={$} textoPeriodo={enPeriodo} />
+              </div>
+            )}
             <ProductosPorReferencia refs={refsTop} dias={diaMes} metas={metas} $={$} />
+            <MenosVendidos filas={((i.inventario as { menor_rotacion?: { filas?: FilaArticulo[] } } | undefined)?.menor_rotacion?.filas ?? [])} total={(i.inventario as { menor_rotacion?: { total?: number } } | undefined)?.menor_rotacion?.total} $={$} />
           </Seccion>
 
           <Seccion titulo="📦 Inventario" resumen={i.inventario ? `${$(inv.valor_inventario)} a costo · ${diasInventario != null ? `${entero(Math.round(diasInventario))} días de inventario` : "rotación sin datos"} · ${entero(inv.sin_rotacion_90)} sin rotar 90 días` : undefined}>

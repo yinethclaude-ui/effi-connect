@@ -81,7 +81,7 @@ export function referenciaDe(nombre: string): { clave: string; nombre: string; v
   return { clave, nombre: titulo(base), variante };
 }
 
-export type FilaArticulo = { nombre: string; cantidad?: number | null; valor_vendido?: number | null; stock_actual?: number | null; valor_stock?: number | null };
+export type FilaArticulo = { nombre: string; cantidad?: number | null; valor_vendido?: number | null; stock_actual?: number | null; valor_stock?: number | null; ultima_venta?: string | null };
 export type Referencia = { clave: string; nombre: string; vendidas: number; valor: number; stock: number; valor_stock: number; cobertura: number | null; variantes: (FilaArticulo & { variante: string })[] };
 // Agrupa por referencia. Cobertura = stock ÷ venta diaria promedio (unidades vendidas ÷ días del periodo).
 export function agruparReferencias(filas: FilaArticulo[], diasPeriodo: number): Referencia[] {

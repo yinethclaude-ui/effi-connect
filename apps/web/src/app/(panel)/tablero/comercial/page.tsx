@@ -9,6 +9,8 @@ import { FiltroPeriodo } from "@/components/filtro-periodo";
 import { dinero, entero, haceCuanto } from "@/lib/formato";
 import { CabeceraTablero, Delta, Ranking, SinCuenta, Tarjeta } from "@/components/tableros";
 import { Vacio } from "@/components/ui";
+import { CiudadesDropshippers, DropshippersProductos, MenosVendidos, type DetalleComercial } from "@/components/comercial-detalle";
+import type { FilaArticulo } from "@/lib/gerencia-calculos";
 import type { DatosLogistica, Transp } from "@/components/listas-logistica";
 
 // 📊 Tablero comercial: solo consulta. Ventas (facturas + remisiones) con los indicadores de Effi, más las remisiones por
@@ -31,7 +33,7 @@ export default async function TableroComercialPage({ searchParams }: PageProps<"
   const orden = sp.o === "desc" ? "desc" : "asc";
   const vista = leerVista(sp.v);
   const dd = typeof sp.dd === "string" && sp.dd ? sp.dd : undefined;
-  const [{ ind }, { data: com }, { data: log }, { data: inf }, { data: met }, { data: lx }, { data: par }] = cuenta
+  const [{ ind }, { data: com }, { data: log }, { data: inf }, { data: met }, { data: lx }, { data: par }, { data: det }] = cuenta
     ? await Promise.all([
       indicadoresPeriodo(supabase, cuenta, per),
       supabase.rpc("tablero_comercial", { p_cuenta: cuenta, p_desde: desde, p_hasta: hasta }),
@@ -40,8 +42,11 @@ export default async function TableroComercialPage({ searchParams }: PageProps<"
       supabase.rpc("tablero_metas_leer", { p_cuenta: cuenta }),
       supabase.rpc("tablero_logistica_extra", { p_cuenta: cuenta, p_desde: desde, p_hasta: hasta }),
       supabase.rpc("tablero_parametros_leer", { p_cuenta: cuenta }),
+      supabase.rpc("comercial_detalle", { p_cuenta: cuenta, p_desde: desde, p_hasta: hasta }),
     ])
-    : [{ ind: null }, { data: null }, { data: null }, { data: null }, { data: null }, { data: null }, { data: null }];
+    : [{ ind: null }, { data: null }, { data: null }, { data: null }, { data: null }, { data: null }, { data: null }, { data: null }];
+  const detalle = det as DetalleComercial | null;
+  const menor = (ind as Indicadores | null)?.inventario as { menor_rotacion?: { total?: number; filas?: FilaArticulo[] } } | undefined;
   const l = log as DatosLogistica | null;
   const i = (ind ?? {}) as Indicadores;
   const c = com as Comercial | null;
@@ -72,12 +77,17 @@ export default async function TableroComercialPage({ searchParams }: PageProps<"
           )}
           <div className="grid gap-3 lg:grid-cols-2">
             <Ranking titulo="Productos más vendidos" detalle="Por valor vendido, sin IVA" filas={lista(i.ventas, "articulos")} fmt={$} />
-            {c?.remisiones_cargadas
-              ? <Ranking titulo="Dropshippers que más venden" detalle="Total de sus remisiones en el periodo" filas={c.dropshippers.map((d) => ({ nombre: d.nombre, valor: num(d.total), nota: `${entero(d.remisiones)} rem.` }))} fmt={$} color="var(--green)" />
-              : <Ranking titulo="Clientes que más compran" filas={lista(i.ventas, "clientes")} fmt={$} color="var(--green)" />}
-            <Ranking titulo="Ventas por ciudad" filas={lista(i.ventas, "ciudad")} fmt={$} color="var(--cyan)" />
+            {!c?.remisiones_cargadas && <Ranking titulo="Clientes que más compran" filas={lista(i.ventas, "clientes")} fmt={$} color="var(--green)" />}
+            {!(c?.remisiones_cargadas && detalle) && <Ranking titulo="Ventas por ciudad" filas={lista(i.ventas, "ciudad")} fmt={$} color="var(--cyan)" />}
             <Ranking titulo="Remisiones por origen" detalle="Cantidad de remisiones según cómo se crearon" filas={lista(i.ventas, "remisiones_por_origen")} fmt={entero} color="var(--amber)" />
           </div>
+          {c?.remisiones_cargadas && detalle && (
+            <div className="grid gap-3 lg:grid-cols-2">
+              <DropshippersProductos d={detalle} $={$} textoPeriodo={textosPeriodo(per).en} />
+              <CiudadesDropshippers d={detalle} $={$} textoPeriodo={textosPeriodo(per).en} />
+            </div>
+          )}
+          <MenosVendidos filas={menor?.menor_rotacion?.filas ?? []} total={menor?.menor_rotacion?.total} $={$} />
           {!lista(i.ventas, "articulos").length && <Vacio>Sin ventas en este periodo.</Vacio>}
         </>
       )}
