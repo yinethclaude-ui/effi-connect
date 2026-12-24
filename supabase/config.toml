@@ -12,6 +12,10 @@ verify_jwt = false
 [functions.conciliacion]
 verify_jwt = false
 
+# contable valida ella misma la sesión (módulo tablero_contable).
+[functions.contable]
+verify_jwt = false
+
 # pedidos valida ella misma la sesión del dueño.
 [functions.pedidos]
 verify_jwt = false

@@ -22,6 +22,7 @@ export type ItemMenu = {
 // que todavía no está ("pronto"). Las de solo dueño van en "Solo para ti".
 export const MENU_PRINCIPAL: ItemMenu[] = [
   { href: "/tablero/gerencia", label: "Tablero de gerencia", emoji: "🧑‍💼", estado: "vivo", modulo: "tablero_gerencia" },
+  { href: "/tablero/contable", label: "Administrativo y contable", emoji: "🧾", estado: "vivo", modulo: "tablero_contable" },
   { href: "/tablero/logistica", label: "Tablero de logística", emoji: "🚦", estado: "vivo", modulo: "tablero_logistica" },
   { href: "/tablero/comercial", label: "Tablero comercial", emoji: "📊", estado: "vivo", modulo: "tablero_comercial" },
   { href: "/", label: "Datos", emoji: "🛒", estado: "vivo", modulo: "resumen" },
