@@ -1236,6 +1236,56 @@ describe('migraciones de Supabase', () => {
     });
   });
 
+  describe('administrativo y contable: registros por foto', () => {
+    const co = '00000000-0000-0000-0000-000000000071';
+    const ot = '00000000-0000-0000-0000-000000000072';
+    const q = <T,>(u: string, sql: string, p: unknown[] = []) => como(u, async () => (await db.query<{ r: T }>(sql, p)).rows[0]!.r);
+    beforeAll(async () => {
+      await db.query("insert into auth.users (id, email) values ($1, 'co@example.com'), ($2, 'ot@example.com')", [co, ot]);
+      await db.exec(`
+        insert into public.effi_accounts (slug, nombre, tipo, pais, divisa, empresa_id) values ('T_CON', 'Prov C', 'proveeduria', 'CO', 'COP', 80);
+        update public.app_usuarios set rol = 'proveedor', activo = true where user_id in ('${co}', '${ot}');
+        insert into public.app_permisos (user_id, cuenta, modulos) values ('${co}', 'T_CON', array['tablero_contable']), ('${ot}', 'T_CON', array['tablero_logistica']);
+      `);
+    });
+
+    it('solo la función guarda registros; un error se reintenta con la misma clave y un creado no se pisa', async () => {
+      const reg = (estado: string, valor: number) => db.query<{ r: Record<string, any> }>('select public.contable_registrar($1::jsonb) as r', [JSON.stringify({
+        cuenta: 'T_CON', clave: 'cx-test-0001', tipo: 'gasto', estado, fecha: '2026-12-20', concepto: 'Taxi', valor, enviado: { a: 1 }, respuesta: { b: 2 },
+      })]);
+      await db.exec('set role service_role');
+      try {
+        expect((await reg('error', 1000)).rows[0]!.r).toMatchObject({ estado: 'error', valor: 1000 });
+        expect((await reg('creado', 1200)).rows[0]!.r).toMatchObject({ estado: 'creado', valor: 1200 });
+        const r = (await reg('error', 999)).rows[0]!.r;
+        expect(r).toMatchObject({ estado: 'creado', valor: 1200 });
+        expect(r.enviado).toBeUndefined();
+      } finally { await db.exec('reset role'); }
+      await expect(como(co, () => db.query("select public.contable_registrar('{}'::jsonb)"))).rejects.toThrow();
+      await expect(como(co, () => db.query("select public.contable_ia_key('T_CON')"))).rejects.toThrow();
+      expect((await como(co, () => db.query('select * from public.contable_registros'))).rows).toEqual([]);
+    });
+
+    it('el tablero lo lee quien tiene el módulo; otros reciben null', async () => {
+      const leer = "select public.contable_leer('T_CON', '2000-01-01', '2100-01-01') as r";
+      const d = await q<Record<string, any>>(co, leer);
+      expect(d).toMatchObject({ ia: false, creados: 1, errores: 0, sin_adjunto: 1, por_tipo: { gasto: { n: 1, total: 1200 } } });
+      expect(d.registros[0]).toMatchObject({ tipo: 'gasto', concepto: 'Taxi', estado: 'creado' });
+      expect(await q(ot, leer)).toBeNull();
+    });
+
+    it('la clave de la IA: solo el dueño, con formato de Anthropic, y se puede quitar', async () => {
+      const dueno = (await db.query<{ id: string }>("select user_id::text as id from public.app_usuarios where rol = 'owner' limit 1")).rows[0]!.id;
+      await expect(q(co, "select public.contable_guardar_ia('T_CON', 'sk-ant-0123456789abcdefghij') as r")).rejects.toThrow();
+      await expect(q(dueno, "select public.contable_guardar_ia('T_CON', 'otra-clave-0123456789') as r")).rejects.toThrow();
+      expect(await q(dueno, "select public.contable_guardar_ia('T_CON', 'sk-ant-0123456789abcdefghij') as r")).toBe(true);
+      expect((await q<Record<string, any>>(co, "select public.contable_leer('T_CON', '2000-01-01', '2100-01-01') as r")).ia).toBe(true);
+      expect((await db.query<{ k: string }>("select public.contable_ia_key('T_CON') as k")).rows[0]!.k).toBe('sk-ant-0123456789abcdefghij');
+      expect(await q(dueno, "select public.contable_guardar_ia('T_CON', '') as r")).toBe(false);
+      expect((await db.query<{ k: string | null }>("select public.contable_ia_key('T_CON') as k")).rows[0]!.k).toBeNull();
+    });
+  });
+
   describe('logística: reglas de proveedor dropshipping', () => {
     const lg = '00000000-0000-0000-0000-000000000041';
     const cm = '00000000-0000-0000-0000-000000000042';

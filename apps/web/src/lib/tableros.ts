@@ -5,7 +5,7 @@ import { ordenCuenta } from "@/lib/paises";
 import { hoyBogota } from "@/lib/filtros";
 
 // Cuentas que el usuario ve en un tablero (y la elegida con ?c=). Una cuenta a la vez: nunca se suman.
-export async function cuentasTablero(modulo: "tablero_logistica" | "tablero_comercial" | "tablero_gerencia", c: unknown) {
+export async function cuentasTablero(modulo: "tablero_logistica" | "tablero_comercial" | "tablero_gerencia" | "tablero_contable", c: unknown) {
   const supabase = await createClient();
   const { data } = await supabase.rpc("app_cuentas_visibles_en", { p_modulos: [modulo] });
   const cuentas = ((data ?? []) as string[]).slice().sort((a, b) => ordenCuenta(a) - ordenCuenta(b));

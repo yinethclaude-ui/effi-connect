@@ -6,6 +6,7 @@ export const MODULOS = [
   { id: "tablero_logistica", nombre: "Tablero de logística", detalle: "Al entrar: guías por estado, rezagadas, sin movimiento, posibles duplicados y remisiones sin guía", rutas: ["/tablero/logistica"] },
   { id: "tablero_comercial", nombre: "Tablero comercial", detalle: "Al entrar: ventas, remisiones, productos y dropshippers que más venden (solo consulta)", rutas: ["/tablero/comercial"] },
   { id: "tablero_gerencia", nombre: "Tablero de gerencia", detalle: "Al entrar: estado general con semáforo (pendientes, guías, ventas, cartera, bancos y nómina)", rutas: ["/tablero/gerencia"] },
+  { id: "tablero_contable", nombre: "Tablero administrativo y contable", detalle: "Al entrar: registrar pagos con una foto (gastos, ingresos, anticipos de nómina y transferencias) y ver qué falta contabilizar en Effi", rutas: ["/tablero/contable"] },
   { id: "resumen", nombre: "Datos", detalle: "Ventas, despachos, PyG, utilidad y panel de operación", rutas: ["/", "/operacion"] },
   { id: "global", nombre: "Global", detalle: "Todos los países juntos", rutas: ["/global"] },
   { id: "oficina", nombre: "Disponible en oficina", detalle: "CRM para llamar a los clientes", rutas: ["/oficina"] },
@@ -37,7 +38,7 @@ export const esSocio = (u: Acceso) => u.activo && u.fide !== "solo" && (u.rol ==
 
 // Tablero que se le asignó al usuario (gerencia gana si tiene varios). Solo cuenta si se marcó a mano en sus módulos:
 // el dueño y los socios siguen entrando a Datos aunque puedan abrir los tres tableros.
-const TABLEROS = ["tablero_gerencia", "tablero_logistica", "tablero_comercial"] as const;
+const TABLEROS = ["tablero_gerencia", "tablero_contable", "tablero_logistica", "tablero_comercial"] as const;
 export function tableroInicio(u: Acceso) {
   const t = TABLEROS.find((x) => u.modulos.includes(x) && tieneModulo(u, x));
   return t ? MODULOS.find((m) => m.id === t)!.rutas[0] : null;
